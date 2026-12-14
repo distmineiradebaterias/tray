@@ -44,8 +44,8 @@ public class Constants {
     public static final String ABOUT_PRIVACY_URL = Constants.ABOUT_URL + "/privacy";
     public static final String ABOUT_DOWNLOAD_URL = Constants.ABOUT_URL + "/download";
 
-    public static final String VERSION_CHECK_URL = "https://api.github.com/repos/qzind/tray/releases";
-    public static final String VERSION_DOWNLOAD_URL = "https://github.com/qzind/tray/releases";
+    public static final String VERSION_CHECK_URL = "https://api.github.com/repos/distmineiradebaterias/tray/releases";
+    public static final String VERSION_DOWNLOAD_URL = "https://github.com/distmineiradebaterias/tray/releases";
     public static final boolean ENABLE_DIAGNOSTICS = true; // Diagnostics menu (logs, etc)
 
     public static final String BRAND_COLOR_HEX = "#44aa53";

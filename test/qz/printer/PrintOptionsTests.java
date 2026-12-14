@@ -7,6 +7,16 @@ import qz.utils.PrintingUtilities;
 
 public class PrintOptionsTests {
     @Test
+    public void testDmbScaleContentDisabled() throws Exception {
+        for (PrintingUtilities.Format format : new PrintingUtilities.Format[] { PrintingUtilities.Format.PDF, PrintingUtilities.Format.HTML, PrintingUtilities.Format.IMAGE }) {
+            for (JSONObject options : new JSONObject[] { new JSONObject(), new JSONObject().put("scaleContent", true), new JSONObject().put("scaleContent", false) }) {
+                PrintOptions printOptions = new PrintOptions(options, new PrintOutput(null), format);
+                Assert.assertFalse(printOptions.getPixelOptions().isScaleContent());
+            }
+        }
+    }
+
+    @Test
     public void testPdfInherit() throws Exception {
         PrintOptions printOptions = createSizeOptions("inherit", PrintingUtilities.Format.PDF);
 
