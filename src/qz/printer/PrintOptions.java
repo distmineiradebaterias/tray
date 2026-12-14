@@ -5,6 +5,8 @@ import org.codehaus.jettison.json.JSONException;
 import org.codehaus.jettison.json.JSONObject;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import qz.App;
+import qz.common.CompatibilityPreference;
 import qz.common.Sluggable;
 import qz.utils.LoggerUtilities;
 import qz.utils.PrintingUtilities;
@@ -25,6 +27,7 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class PrintOptions {
 
@@ -38,7 +41,17 @@ public class PrintOptions {
      * Parses the provided JSON Object into relevant Pixel and Raw options
      */
     public PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format) {
+        this(configOpts, output, format, CompatibilityPreference.enabledPrintOptions(App.getUserPrefs()));
+    }
+
+    // Capture a consistent preference snapshot for each job.
+    PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format,
+                 Set<CompatibilityPreference> compatibility) {
+        if (compatibility.contains(CompatibilityPreference.SCALE_CONTENT)) {
+            psOptions.scaleContent = false;
+        }
         if (configOpts == null) { return; }
+        if (!compatibility.isEmpty()) log.debug("Local print compatibility overrides: {}", compatibility);
 
         //check for raw options
         if (!configOpts.isNull("forceRaw")) {
@@ -118,7 +131,7 @@ public class PrintOptions {
                     LoggerUtilities.optionWarn(log, "valid value", "units", configOpts.opt("units")); break;
             }
         }
-        if (!configOpts.isNull("bounds")) {
+        if (!compatibility.contains(CompatibilityPreference.BOUNDS) && !configOpts.isNull("bounds")) {
             try {
                 JSONObject bounds = configOpts.getJSONObject("bounds");
                 psOptions.bounds = new Bounds(bounds.optDouble("x", 0), bounds.optDouble("y", 0), bounds.optDouble("width", 0), bounds.optDouble("height", 0));
@@ -143,7 +156,7 @@ public class PrintOptions {
                 psOptions.copies = 1;
             }
         }
-        if (!configOpts.isNull("density")) {
+        if (!compatibility.contains(CompatibilityPreference.DENSITY) && !configOpts.isNull("density")) {
             JSONObject asymmDPI = configOpts.optJSONObject("density");
             if (asymmDPI != null) {
                 psOptions.density = asymmDPI.optInt("feed");
@@ -231,7 +244,7 @@ public class PrintOptions {
             }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "dithering", configOpts.opt("dithering")); }
         }
-        if (!configOpts.isNull("duplex")) {
+        if (!compatibility.contains(CompatibilityPreference.DUPLEX) && !configOpts.isNull("duplex")) {
             try {
                 if (configOpts.getBoolean("duplex")) {
                     psOptions.duplex = Sides.DUPLEX;
@@ -275,7 +288,7 @@ public class PrintOptions {
         if (!configOpts.isNull("legacy")) {
             psOptions.legacy = configOpts.optBoolean("legacy", false);
         }
-        if (!configOpts.isNull("margins")) {
+        if (!compatibility.contains(CompatibilityPreference.MARGINS) && !configOpts.isNull("margins")) {
             Margins m = new Margins();
             JSONObject subMargins = configOpts.optJSONObject("margins");
             if (subMargins != null) {
@@ -303,7 +316,7 @@ public class PrintOptions {
 
             psOptions.margins = m;
         }
-        if (!configOpts.isNull("orientation")) {
+        if (!compatibility.contains(CompatibilityPreference.ORIENTATION) && !configOpts.isNull("orientation")) {
             try {
                 psOptions.orientation = Orientation.valueOf(configOpts.optString("orientation").replaceAll("-", "_").toUpperCase(Locale.ENGLISH));
             }
@@ -326,23 +339,26 @@ public class PrintOptions {
                 LoggerUtilities.optionWarn(log, "JSONObject", "spool", configOpts.opt("spool"));
             }
         }
-        if (!configOpts.isNull("printerTray")) {
+        if (!compatibility.contains(CompatibilityPreference.PRINTER_TRAY) && !configOpts.isNull("printerTray")) {
             psOptions.printerTray = configOpts.optString("printerTray", null);
             // Guard empty string value; will break pattern matching
             if(psOptions.printerTray != null && psOptions.printerTray.trim().equals("")) {
                 psOptions.printerTray = null;
             }
         }
-        if (!configOpts.isNull("rasterize")) {
+        if (!compatibility.contains(CompatibilityPreference.RASTERIZE) && !configOpts.isNull("rasterize")) {
             try { psOptions.rasterize = configOpts.getBoolean("rasterize"); }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "rasterize", configOpts.opt("rasterize")); }
         }
-        if (!configOpts.isNull("rotation")) {
+        if (!compatibility.contains(CompatibilityPreference.ROTATION) && !configOpts.isNull("rotation")) {
             try { psOptions.rotation = configOpts.getDouble("rotation"); }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "double", "rotation", configOpts.opt("rotation")); }
         }
-        // DMB: Preserve actual label dimensions even if the API requests scaling.
-        if (!configOpts.isNull("size")) {
+        if (!compatibility.contains(CompatibilityPreference.SCALE_CONTENT) && !configOpts.isNull("scaleContent")) {
+            try { psOptions.scaleContent = configOpts.getBoolean("scaleContent"); }
+            catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "scaleContent", configOpts.opt("scaleContent")); }
+        }
+        if (!compatibility.contains(CompatibilityPreference.SIZE) && !configOpts.isNull("size")) {
             Size s = new Size();
             JSONObject subSize = configOpts.optJSONObject("size");
             if (subSize != null) {
@@ -495,7 +511,7 @@ public class PrintOptions {
         private String printerTray = null;                                          //Printer tray to use
         private boolean rasterize = true;                                           //Whether documents are rasterized before printing
         private double rotation = 0;                                                //Image rotation
-        private boolean scaleContent = false;                                        //Adjust paper size for best image fit
+        private boolean scaleContent = true;                                        //Adjust paper size for best image fit
         private Size size = null;                                                   //Paper size
         private Unit units = Unit.INCH;                                             //Units for density, margins, size
 

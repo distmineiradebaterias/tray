@@ -310,6 +310,19 @@ public class TrayManager {
             advancedMenu.add(new JSeparator());
         }
         advancedMenu.add(sitesItem);
+        advancedMenu.add(createPrintCompatibilityMenu());
+        if (SystemUtilities.isLinux()) {
+            CompatibilityPreference option = CompatibilityPreference.LINUX_NATIVE_TRAY;
+            JCheckBoxMenuItem nativeTray = new JCheckBoxMenuItem(option.getLabel(), option.isEnabled());
+            nativeTray.addActionListener(e -> {
+                if (saveCompatibilityPreferences(java.util.Map.of(option, nativeTray.isSelected()))) {
+                    displayWarningMessage("Restart QZ Tray to apply the native Linux tray preference.");
+                } else {
+                    nativeTray.setSelected(option.isEnabled());
+                }
+            });
+            advancedMenu.add(nativeTray);
+        }
         advancedMenu.add(desktopItem);
         advancedMenu.add(new JSeparator());
         advancedMenu.add(anonymousItem);
@@ -356,6 +369,53 @@ public class TrayManager {
         }
     }
 
+
+    private JMenu createPrintCompatibilityMenu() {
+        JMenu menu = new JMenu("Print Compatibility");
+        java.util.EnumMap<CompatibilityPreference, JCheckBoxMenuItem> items =
+                new java.util.EnumMap<>(CompatibilityPreference.class);
+        for (CompatibilityPreference option : CompatibilityPreference.printOptions()) {
+            JCheckBoxMenuItem item = new JCheckBoxMenuItem(option.getLabel(), option.isEnabled());
+            item.addActionListener(e -> {
+                if (!saveCompatibilityPreferences(java.util.Map.of(option, item.isSelected()))) {
+                    item.setSelected(option.isEnabled());
+                }
+            });
+            items.put(option, item);
+            menu.add(item);
+        }
+        menu.addSeparator();
+        JMenuItem reset = new JMenuItem("Reset to standard QZ Tray settings");
+        reset.addActionListener(e -> {
+            java.util.EnumMap<CompatibilityPreference, Boolean> values =
+                    new java.util.EnumMap<>(CompatibilityPreference.class);
+            items.keySet().forEach(option -> values.put(option, false));
+            if (saveCompatibilityPreferences(values)) {
+                items.forEach((option, item) -> item.setSelected(option.isEnabled()));
+            }
+        });
+        menu.add(reset);
+        return menu;
+    }
+
+    private boolean saveCompatibilityPreferences(java.util.Map<CompatibilityPreference, Boolean> values) {
+        PropertyHelper prefs = getUserPrefs();
+        synchronized (prefs) {
+            java.util.EnumMap<CompatibilityPreference, String> previous =
+                    new java.util.EnumMap<>(CompatibilityPreference.class);
+            values.forEach((option, value) -> {
+                previous.put(option, prefs.getProperty(option.getKey()));
+                prefs.setProperty(option.getKey(), Boolean.toString(value));
+            });
+            if (prefs.save()) return true;
+            previous.forEach((option, value) -> {
+                if (value == null) prefs.remove(option.getKey());
+                else prefs.setProperty(option.getKey(), value);
+            });
+        }
+        showErrorDialog("Could not save compatibility preferences. The previous settings remain active.");
+        return false;
+    }
 
     private final ActionListener notificationsListener = new ActionListener() {
         @Override

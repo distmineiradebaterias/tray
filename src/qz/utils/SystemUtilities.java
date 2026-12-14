@@ -24,6 +24,7 @@ import qz.App;
 import qz.build.provision.params.Arch;
 import qz.build.provision.params.Os;
 import qz.common.Constants;
+import qz.common.CompatibilityPreference;
 import qz.installer.Installer;
 import qz.utils.linux.LinuxUtilities;
 
@@ -706,7 +707,9 @@ public class SystemUtilities {
                     }
                     break;
                 case MAC:
+                    break;
                 case LINUX:
+                    if (!CompatibilityPreference.LINUX_NATIVE_TRAY.isEnabled()) return false;
                     break;
                 default:
                     // Fall back to TaskbarTrayIcon for other platforms
