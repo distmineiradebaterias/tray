@@ -655,6 +655,9 @@ public class SystemUtilities {
     public static Boolean validatePidChallenge(String pid, String challenge, int saltLength) {
         String decodedBoth = new String(Base64.decodeBase64(challenge), StandardCharsets.UTF_8);
         int pidSaltedLength = ((saltLength + pid.length() + 2) / 3) * 4;
+        if(decodedBoth.length() < pidSaltedLength) {
+            return false;
+        }
         String pidSalted = decodedBoth.substring(0, pidSaltedLength);
         String pidSaltedDecoded = new String(Base64.decodeBase64(pidSalted), StandardCharsets.UTF_8);
         String pidDecoded = pidSaltedDecoded.substring(saltLength);
@@ -703,11 +706,10 @@ public class SystemUtilities {
                     }
                     break;
                 case MAC:
-                    break;
                 case LINUX:
                     break;
                 default:
-                    // Linux System Tray support is abysmal, always use TaskbarTrayIcon
+                    // Fall back to TaskbarTrayIcon for other platforms
                     return false;
             }
             return SystemTray.isSupported();

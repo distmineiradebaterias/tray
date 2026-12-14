@@ -235,18 +235,23 @@ public class PrintOptions {
             try {
                 if (configOpts.getBoolean("duplex")) {
                     psOptions.duplex = Sides.DUPLEX;
+                } else {
+                    //api default is "false"
+                    psOptions.duplex = Sides.ONE_SIDED;
                 }
             }
             catch(JSONException e) {
                 //not a boolean, try as a string
                 try {
                     String duplex = configOpts.getString("duplex").toLowerCase(Locale.ENGLISH);
-                    if (duplex.matches("^(duplex|(two.sided.)?long(.edge)?)$")) {
+                    if(duplex.matches("^(one.sided)$")) {
+                        psOptions.duplex = Sides.ONE_SIDED;
+                    } else if (duplex.matches("^(duplex|(two.sided.)?long(.edge)?)$")) {
                         psOptions.duplex = Sides.DUPLEX;
                     } else if (duplex.matches("^(tumble|(two.sided.)?short(.edge)?)$")) {
                         psOptions.duplex = Sides.TUMBLE;
                     }
-                    //else - one sided (default)
+                    //else - leave as null (will use the printer's default duplex setting)
                 }
                 catch(JSONException e2) { LoggerUtilities.optionWarn(log, "valid value", "duplex", configOpts.opt("duplex")); }
             }
@@ -336,10 +341,7 @@ public class PrintOptions {
             try { psOptions.rotation = configOpts.getDouble("rotation"); }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "double", "rotation", configOpts.opt("rotation")); }
         }
-        //if (!configOpts.isNull("scaleContent")) {
-        //    try { psOptions.scaleContent = configOpts.getBoolean("scaleContent"); }
-        //    catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "scaleContent", configOpts.opt("scaleContent")); }
-        //}
+        // DMB: Preserve actual label dimensions even if the API requests scaling.
         if (!configOpts.isNull("size")) {
             Size s = new Size();
             JSONObject subSize = configOpts.optJSONObject("size");
@@ -362,6 +364,11 @@ public class PrintOptions {
                     log.warn("Page size has been set without dimensions, using default");
                 } else {
                     psOptions.size = s;
+                }
+            } else if ("inherit".equals(configOpts.optString("size"))) {
+                switch(format) {
+                    case PDF -> psOptions.size = new Size(true);
+                    default -> log.warn("Page size 'inherit' is only supported for PDFs currently, using default");
                 }
             } else {
                 LoggerUtilities.optionWarn(log, "JSONObject", "size", configOpts.opt("size"));
@@ -477,7 +484,7 @@ public class PrintOptions {
         private double crossDensity = 0;                                            //Cross feed density
         private double density = 0;                                                 //Pixel density (DPI or DPMM), feed density if crossDensity is defined
         private Object dithering = RenderingHints.VALUE_DITHER_DEFAULT;             //Image dithering
-        private Sides duplex = Sides.ONE_SIDED;                                     //Multi-siding
+        private Sides duplex = null;                                                //Multi-siding TODO: API should also default to null
         private Object interpolation = RenderingHints.VALUE_INTERPOLATION_BICUBIC;  //Image interpolation
         private String jobName = null;                                              //Job name
         private boolean legacy = false;                                             //Legacy printing
@@ -488,7 +495,6 @@ public class PrintOptions {
         private String printerTray = null;                                          //Printer tray to use
         private boolean rasterize = true;                                           //Whether documents are rasterized before printing
         private double rotation = 0;                                                //Image rotation
-        //private boolean scaleContent = true;                                        //Adjust paper size for best image fit
         private boolean scaleContent = false;                                        //Adjust paper size for best image fit
         private Size size = null;                                                   //Paper size
         private Unit units = Unit.INCH;                                             //Units for density, margins, size
@@ -597,11 +603,16 @@ public class PrintOptions {
         private double width = -1;  //Page width
         private double height = -1; //Page height
         private boolean custom = false; //Force a custom size
+        private boolean inherited = false; //Force size to be inherited from content
 
         public Size() {}
 
         public Size(double width, double height) {
             this(width, height, false);
+        }
+
+        public Size(boolean inherited) {
+            this.inherited = inherited;
         }
 
         public Size(double width, double height, boolean custom) {
@@ -621,6 +632,9 @@ public class PrintOptions {
         public boolean isCustom() {
             return custom;
         }
+
+        // TODO: Make Size parsing non-null
+        public boolean isInherited() { return inherited; }
     }
 
     /** Pixel page margins options */
