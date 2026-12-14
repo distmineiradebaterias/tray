@@ -5,6 +5,8 @@ import org.codehaus.jettison.json.JSONException;
 import org.codehaus.jettison.json.JSONObject;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import qz.App;
+import qz.common.CompatibilityPreference;
 import qz.common.Sluggable;
 import qz.utils.LoggerUtilities;
 import qz.utils.PrintingUtilities;
@@ -25,6 +27,7 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class PrintOptions {
 
@@ -38,7 +41,17 @@ public class PrintOptions {
      * Parses the provided JSON Object into relevant Pixel and Raw options
      */
     public PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format) {
+        this(configOpts, output, format, CompatibilityPreference.enabledPrintOptions(App.getUserPrefs()));
+    }
+
+    // Capture a consistent preference snapshot for each job.
+    PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format,
+                 Set<CompatibilityPreference> compatibility) {
+        if (compatibility.contains(CompatibilityPreference.SCALE_CONTENT)) {
+            psOptions.scaleContent = false;
+        }
         if (configOpts == null) { return; }
+        if (!compatibility.isEmpty()) log.debug("Local print compatibility overrides: {}", compatibility);
 
         //check for raw options
         if (!configOpts.isNull("forceRaw")) {
@@ -118,7 +131,7 @@ public class PrintOptions {
                     LoggerUtilities.optionWarn(log, "valid value", "units", configOpts.opt("units")); break;
             }
         }
-        if (!configOpts.isNull("bounds")) {
+        if (!compatibility.contains(CompatibilityPreference.BOUNDS) && !configOpts.isNull("bounds")) {
             try {
                 JSONObject bounds = configOpts.getJSONObject("bounds");
                 psOptions.bounds = new Bounds(bounds.optDouble("x", 0), bounds.optDouble("y", 0), bounds.optDouble("width", 0), bounds.optDouble("height", 0));
@@ -143,7 +156,7 @@ public class PrintOptions {
                 psOptions.copies = 1;
             }
         }
-        if (!configOpts.isNull("density")) {
+        if (!compatibility.contains(CompatibilityPreference.DENSITY) && !configOpts.isNull("density")) {
             JSONObject asymmDPI = configOpts.optJSONObject("density");
             if (asymmDPI != null) {
                 psOptions.density = asymmDPI.optInt("feed");
@@ -231,22 +244,27 @@ public class PrintOptions {
             }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "dithering", configOpts.opt("dithering")); }
         }
-        if (!configOpts.isNull("duplex")) {
+        if (!compatibility.contains(CompatibilityPreference.DUPLEX) && !configOpts.isNull("duplex")) {
             try {
                 if (configOpts.getBoolean("duplex")) {
                     psOptions.duplex = Sides.DUPLEX;
+                } else {
+                    //api default is "false"
+                    psOptions.duplex = Sides.ONE_SIDED;
                 }
             }
             catch(JSONException e) {
                 //not a boolean, try as a string
                 try {
                     String duplex = configOpts.getString("duplex").toLowerCase(Locale.ENGLISH);
-                    if (duplex.matches("^(duplex|(two.sided.)?long(.edge)?)$")) {
+                    if(duplex.matches("^(one.sided)$")) {
+                        psOptions.duplex = Sides.ONE_SIDED;
+                    } else if (duplex.matches("^(duplex|(two.sided.)?long(.edge)?)$")) {
                         psOptions.duplex = Sides.DUPLEX;
                     } else if (duplex.matches("^(tumble|(two.sided.)?short(.edge)?)$")) {
                         psOptions.duplex = Sides.TUMBLE;
                     }
-                    //else - one sided (default)
+                    //else - leave as null (will use the printer's default duplex setting)
                 }
                 catch(JSONException e2) { LoggerUtilities.optionWarn(log, "valid value", "duplex", configOpts.opt("duplex")); }
             }
@@ -270,7 +288,7 @@ public class PrintOptions {
         if (!configOpts.isNull("legacy")) {
             psOptions.legacy = configOpts.optBoolean("legacy", false);
         }
-        if (!configOpts.isNull("margins")) {
+        if (!compatibility.contains(CompatibilityPreference.MARGINS) && !configOpts.isNull("margins")) {
             Margins m = new Margins();
             JSONObject subMargins = configOpts.optJSONObject("margins");
             if (subMargins != null) {
@@ -298,7 +316,7 @@ public class PrintOptions {
 
             psOptions.margins = m;
         }
-        if (!configOpts.isNull("orientation")) {
+        if (!compatibility.contains(CompatibilityPreference.ORIENTATION) && !configOpts.isNull("orientation")) {
             try {
                 psOptions.orientation = Orientation.valueOf(configOpts.optString("orientation").replaceAll("-", "_").toUpperCase(Locale.ENGLISH));
             }
@@ -321,26 +339,26 @@ public class PrintOptions {
                 LoggerUtilities.optionWarn(log, "JSONObject", "spool", configOpts.opt("spool"));
             }
         }
-        if (!configOpts.isNull("printerTray")) {
+        if (!compatibility.contains(CompatibilityPreference.PRINTER_TRAY) && !configOpts.isNull("printerTray")) {
             psOptions.printerTray = configOpts.optString("printerTray", null);
             // Guard empty string value; will break pattern matching
             if(psOptions.printerTray != null && psOptions.printerTray.trim().equals("")) {
                 psOptions.printerTray = null;
             }
         }
-        if (!configOpts.isNull("rasterize")) {
+        if (!compatibility.contains(CompatibilityPreference.RASTERIZE) && !configOpts.isNull("rasterize")) {
             try { psOptions.rasterize = configOpts.getBoolean("rasterize"); }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "rasterize", configOpts.opt("rasterize")); }
         }
-        if (!configOpts.isNull("rotation")) {
+        if (!compatibility.contains(CompatibilityPreference.ROTATION) && !configOpts.isNull("rotation")) {
             try { psOptions.rotation = configOpts.getDouble("rotation"); }
             catch(JSONException e) { LoggerUtilities.optionWarn(log, "double", "rotation", configOpts.opt("rotation")); }
         }
-        //if (!configOpts.isNull("scaleContent")) {
-        //    try { psOptions.scaleContent = configOpts.getBoolean("scaleContent"); }
-        //    catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "scaleContent", configOpts.opt("scaleContent")); }
-        //}
-        if (!configOpts.isNull("size")) {
+        if (!compatibility.contains(CompatibilityPreference.SCALE_CONTENT) && !configOpts.isNull("scaleContent")) {
+            try { psOptions.scaleContent = configOpts.getBoolean("scaleContent"); }
+            catch(JSONException e) { LoggerUtilities.optionWarn(log, "boolean", "scaleContent", configOpts.opt("scaleContent")); }
+        }
+        if (!compatibility.contains(CompatibilityPreference.SIZE) && !configOpts.isNull("size")) {
             Size s = new Size();
             JSONObject subSize = configOpts.optJSONObject("size");
             if (subSize != null) {
@@ -362,6 +380,11 @@ public class PrintOptions {
                     log.warn("Page size has been set without dimensions, using default");
                 } else {
                     psOptions.size = s;
+                }
+            } else if ("inherit".equals(configOpts.optString("size"))) {
+                switch(format) {
+                    case PDF -> psOptions.size = new Size(true);
+                    default -> log.warn("Page size 'inherit' is only supported for PDFs currently, using default");
                 }
             } else {
                 LoggerUtilities.optionWarn(log, "JSONObject", "size", configOpts.opt("size"));
@@ -477,7 +500,7 @@ public class PrintOptions {
         private double crossDensity = 0;                                            //Cross feed density
         private double density = 0;                                                 //Pixel density (DPI or DPMM), feed density if crossDensity is defined
         private Object dithering = RenderingHints.VALUE_DITHER_DEFAULT;             //Image dithering
-        private Sides duplex = Sides.ONE_SIDED;                                     //Multi-siding
+        private Sides duplex = null;                                                //Multi-siding TODO: API should also default to null
         private Object interpolation = RenderingHints.VALUE_INTERPOLATION_BICUBIC;  //Image interpolation
         private String jobName = null;                                              //Job name
         private boolean legacy = false;                                             //Legacy printing
@@ -488,8 +511,7 @@ public class PrintOptions {
         private String printerTray = null;                                          //Printer tray to use
         private boolean rasterize = true;                                           //Whether documents are rasterized before printing
         private double rotation = 0;                                                //Image rotation
-        //private boolean scaleContent = true;                                        //Adjust paper size for best image fit
-        private boolean scaleContent = false;                                        //Adjust paper size for best image fit
+        private boolean scaleContent = true;                                        //Adjust paper size for best image fit
         private Size size = null;                                                   //Paper size
         private Unit units = Unit.INCH;                                             //Units for density, margins, size
 
@@ -597,11 +619,16 @@ public class PrintOptions {
         private double width = -1;  //Page width
         private double height = -1; //Page height
         private boolean custom = false; //Force a custom size
+        private boolean inherited = false; //Force size to be inherited from content
 
         public Size() {}
 
         public Size(double width, double height) {
             this(width, height, false);
+        }
+
+        public Size(boolean inherited) {
+            this.inherited = inherited;
         }
 
         public Size(double width, double height, boolean custom) {
@@ -621,6 +648,9 @@ public class PrintOptions {
         public boolean isCustom() {
             return custom;
         }
+
+        // TODO: Make Size parsing non-null
+        public boolean isInherited() { return inherited; }
     }
 
     /** Pixel page margins options */

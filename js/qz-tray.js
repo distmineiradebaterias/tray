@@ -433,6 +433,7 @@ var qz = (function() {
                             //algorithm can be declared before a connection, check for incompatibilities now that we have one
                             _qz.compatible.algorithm(true);
                         }).then(function() {
+                            cert = _qz.compatible.certificate(cert);
                             _qz.websocket.connection.sendData({ certificate: cert, promise: openPromise });
                         });
                     }
@@ -941,6 +942,17 @@ var qz = (function() {
         },
 
         compatible: {
+            /** Converts standard certificate chains for previous versions */
+            certificate: function(cert) {
+                var legacyDelimiter = "--START INTERMEDIATE CERT--";
+
+                if (typeof cert !== "string" || _qz.tools.versionCompare(2, 3, 1) >= 0 || cert.indexOf(legacyDelimiter) >= 0) {
+                    return cert;
+                }
+
+                return cert.replace(/(-----END CERTIFICATE-----)(\s+)(?=-----BEGIN CERTIFICATE-----)/, "$1$2" + legacyDelimiter + "$2");
+            },
+
             /** Converts message format to a previous version's */
             data: function(printData) {
                 // special handling for Uint8Array
@@ -1640,7 +1652,8 @@ var qz = (function() {
              *      If provided as a string, valid values are <code>[best | draft]</code>, corresponding to highest or lowest reported density respectively.
              *  @param {number} [options.density.cross=0] Asymmetric pixel density for the cross feed direction.
              *  @param {number} [options.density.feed=0] Asymmetric pixel density for the feed direction.
-             *  @param {boolean|string} [options.duplex=false] Double sided printing, Can specify duplex style by passing a string value: <code>[one-sided | duplex | long-edge | tumble | short-edge]</code>
+             *  @param {boolean|string} [options.duplex=false] Double sided printing, Can specify duplex style by passing a string value: <code>[one-sided | duplex | long-edge | tumble | short-edge | null]</code>
+             *                                                 If set to <code>null</code>, duplex will be determined automatically.
              *  @param {number} [options.fallbackDensity=null] Value used when default density value cannot be read, or in cases where reported as "Normal" by the driver, (in DPI, DPMM, or DPCM depending on <code>[options.units]</code>).
              *  @param {string} [options.interpolation='bicubic'] Valid values <code>[bicubic | bilinear | nearest-neighbor]</code>. Controls how images are handled when resized.
              *  @param {string} [options.jobName=null] Name to display in print queue.
@@ -1658,7 +1671,8 @@ var qz = (function() {
              *                                             Specifying <code>[options.density]</code> for PDF print formats will set this to <code>true</code>.
              *  @param {number} [options.rotation=0] Image rotation in degrees.
              *  @param {boolean} [options.scaleContent=true] Scales print content to page size, keeping ratio.
-             *  @param {Object} [options.size=null] Paper size.
+             *  @param {Object|string} [options.size=null] Paper size. For PDF, if <code>inherit</code> is specified, size information is read from the PDF page dimensions.
+             *                                             Inherited sizes ignore <code>size.width</code>, <code>size.height</code>, <code>options.units</code> but honor <code>options.margins</code>.
              *   @param {number} [options.size.width=null] Page width.
              *   @param {number} [options.size.height=null] Page height.
              *   @param {boolean} [options.size.custom=false] If the provided page size is not included in the driver.

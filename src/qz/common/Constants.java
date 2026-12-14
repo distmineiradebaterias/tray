@@ -44,8 +44,8 @@ public class Constants {
     public static final String ABOUT_PRIVACY_URL = Constants.ABOUT_URL + "/privacy";
     public static final String ABOUT_DOWNLOAD_URL = Constants.ABOUT_URL + "/download";
 
-    public static final String VERSION_CHECK_URL = "https://api.github.com/repos/qzind/tray/releases";
-    public static final String VERSION_DOWNLOAD_URL = "https://github.com/qzind/tray/releases";
+    public static final String VERSION_CHECK_URL = "https://api.github.com/repos/distmineiradebaterias/tray/releases";
+    public static final String VERSION_DOWNLOAD_URL = "https://github.com/distmineiradebaterias/tray/releases";
     public static final boolean ENABLE_DIAGNOSTICS = true; // Diagnostics menu (logs, etc)
 
     public static final String BRAND_COLOR_HEX = "#44aa53";
@@ -65,6 +65,8 @@ public class Constants {
 
     public static final String ALLOW_SITES_TEXT = "Permanently allowed \"%s\" to access local resources";
     public static final String BLOCK_SITES_TEXT = "Permanently blocked \"%s\" from accessing local resources";
+
+    public static final String BLOCK_SITES_CONFIRM = "Permanently block \"%s\" from accessing local resources?";
 
     public static final String REMEMBER_THIS_DECISION = "Remember this decision";
     public static final String STRICT_MODE_LABEL = "Use strict certificate mode";

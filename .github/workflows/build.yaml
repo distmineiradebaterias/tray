@@ -1,6 +1,15 @@
 name: build
 
-on: [push, pull_request]
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   ubuntu:
@@ -15,16 +24,17 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: 'liberica'
-      - run: sudo apt-get install makeself
+      - run: sudo apt-get update
+      - run: sudo apt-get install makeself printer-driver-cups-pdf
       - run: ant -Dtarget.arch=${{ matrix.arch }} makeself
       - uses: actions/upload-artifact@v7
         with:
           name: qz-tray-linux-${{ matrix.arch }}
           path: out/qz-tray-*.run
+          if-no-files-found: error
       - if: ${{ matrix.arch == 'x86_64' }}
         run: |
           # Only run tests on same arch
-          sudo apt-get install firefox chromium
           ant testng
           # Run policy tests again, but as root
           sudo JAVA_HOME="$JAVA_HOME" JAVACMD="$JAVA_HOME/bin/java" ant -Dtestng.pattern="**/policy/**" testng
@@ -50,10 +60,11 @@ jobs:
         with:
           name: qz-tray-macos-${{ matrix.arch }}
           path: out/qz-tray-*.pkg
+          if-no-files-found: error
       - if: ${{ matrix.arch == 'aarch64' }}
         run: |
           # Only run tests on same arch
-          brew install --cask google-chrome firefox
+          brew install --cask rwts-pdfwriter
           ant testng
           # Run policy tests again, but as root
           sudo ant -Dtestng.pattern="**/policy/**" testng
@@ -81,12 +92,45 @@ jobs:
         with:
           name: qz-tray-windows-${{ matrix.arch }}
           path: out/qz-tray-*.exe
+          if-no-files-found: error
       - if: ${{ matrix.arch == 'x86_64' }}
         run: |
           # Only run tests on same arch
-          choco install firefox googlechrome
           ant testng
           Start-Process -Wait ./out/qz-tray-*.exe -ArgumentList "/S"
-          "&'C:/Program Files/QZ Tray/qz-tray.exe' --wait --version|Out-Null"
+          & 'C:/Program Files/QZ Tray/qz-tray.exe' --wait --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dmb-') && github.repository == 'distmineiradebaterias/tray'
+    needs: [ubuntu, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Collect installers and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for platform in linux-x86_64 linux-aarch64 linux-riscv64 macos-x86_64 macos-aarch64 windows-x86_64 windows-aarch64; do
+            case "$platform" in
+              linux-*) ext=run ;;
+              macos-*) ext=pkg ;;
+              windows-*) ext=exe ;;
+            esac
+            mapfile -t files < <(find "artifacts/qz-tray-$platform" -type f -name "*.$ext")
+            test "${#files[@]}" -eq 1
+            cp "${files[0]}" "release/qz-tray-$GITHUB_REF_NAME-$platform.$ext"
+          done
+          cd release
+          sha256sum qz-tray-* > SHA256SUMS.txt
+      - name: Create draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "QZ Tray $GITHUB_REF_NAME" --notes "DMB custom build. Unsigned installers; validate on physical printers before publication."
