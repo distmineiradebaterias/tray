@@ -1,8 +1,8 @@
 # DMB print compatibility
 
-Open **Advanced → Print Compatibility**. All print overrides are OFF by default; the application honors client settings as upstream does. Check Disable content scaling (scaleContent) to restore the old fork behavior. Changes apply to subsequent jobs and are stored immediately in the user's prefs.properties. Reset to standard QZ Tray settings disables all print overrides. Settings are global for this local user, not restricted to Bling. They do not change authentication, raw data, destinations or copy count.
+Open **Advanced → Print Compatibility**. All print overrides are OFF by default; the application honors client settings as upstream does. Check Ignore content scaling (scaleContent) to restore the old fork behavior. Changes apply to subsequent jobs and are stored immediately in the user's prefs.properties. Reset to standard QZ Tray settings disables all print overrides. Settings are global for this local user, not restricted to Bling. They do not change authentication, raw data, destinations or copy count.
 
-- `dmb.compatibility.print.scaleContent`: Disable content scaling (default false).
+- `dmb.compatibility.print.scaleContent`: Ignore content scaling (default false).
 - `dmb.compatibility.print.size`: Ignore paper size (default false).
 - `dmb.compatibility.print.density`: Ignore print density (DPI) (default false).
 - `dmb.compatibility.print.margins`: Ignore margins (default false).

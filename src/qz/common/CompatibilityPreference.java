@@ -6,7 +6,7 @@ import java.util.Properties;
 
 /** Local opt-in print compatibility preferences. */
 public enum CompatibilityPreference {
-    SCALE_CONTENT("print.scaleContent", "Disable content scaling (scaleContent)", false),
+    SCALE_CONTENT("print.scaleContent", "Ignore content scaling (scaleContent)", false),
     SIZE("print.size", "Ignore paper size (size)", false),
     DENSITY("print.density", "Ignore print density (DPI) (density)", false),
     MARGINS("print.margins", "Ignore margins (margins)", false),
