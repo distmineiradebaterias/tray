@@ -56,6 +56,7 @@ public class IconCache {
         RELOAD_ICON(MENU,"reload"),
         SAVED_ICON(MENU,"saved"),
         SETTINGS_ICON(MENU,"settings"),
+        PRINT_COMPATIBILITY_ICON(MENU,"print-compatibility"),
 
         ALLOW_ICON(MENU,"allow"),
         BLOCK_ICON(MENU,"block"),

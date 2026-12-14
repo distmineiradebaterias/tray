@@ -372,6 +372,7 @@ public class TrayManager {
 
     private JMenu createPrintCompatibilityMenu() {
         JMenu menu = new JMenu("Print Compatibility");
+        menu.setIcon(iconCache.getIcon(PRINT_COMPATIBILITY_ICON));
         java.util.EnumMap<CompatibilityPreference, JCheckBoxMenuItem> items =
                 new java.util.EnumMap<>(CompatibilityPreference.class);
         for (CompatibilityPreference option : CompatibilityPreference.printOptions()) {
