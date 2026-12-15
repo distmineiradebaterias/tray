@@ -7,6 +7,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import qz.App;
 import qz.common.CompatibilityPreference;
+import qz.common.PdfCompatibility;
 import qz.common.Sluggable;
 import qz.utils.LoggerUtilities;
 import qz.utils.PrintingUtilities;
@@ -36,13 +37,39 @@ public class PrintOptions {
     private Pixel psOptions = new Pixel();
     private Raw rawOptions = new Raw();
     private Default defOptions = new Default();
+    private PdfCompatibility pdfCompatibility = PdfCompatibility.DEFAULT;
 
     /**
      * Parses the provided JSON Object into relevant Pixel and Raw options
      */
     public PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format) {
-        this(configOpts, output, format, CompatibilityPreference.enabledPrintOptions(App.getUserPrefs()));
+        this(configOpts, output, format, snapshot(output, format));
     }
+
+    private record CompatibilitySnapshot(Set<CompatibilityPreference> legacy, PdfCompatibility pdf) {}
+
+    private static CompatibilitySnapshot snapshot(PrintOutput output, PrintingUtilities.Format format) {
+        java.util.Properties prefs = App.getUserPrefs();
+        if (prefs == null) return new CompatibilitySnapshot(java.util.EnumSet.noneOf(CompatibilityPreference.class), PdfCompatibility.DEFAULT);
+        synchronized (prefs) {
+            Set<CompatibilityPreference> legacy = CompatibilityPreference.enabledPrintOptions(prefs);
+            PdfCompatibility pdf = PdfCompatibility.DEFAULT;
+            if (format == PrintingUtilities.Format.PDF) {
+                String printer = output != null && output.isSetService() ? output.getPrintService().getName() : null;
+                pdf = PdfCompatibility.read(prefs, printer);
+                // An explicit PDF profile supersedes legacy global Ignore Scaling for PDFs only.
+                if (PdfCompatibility.isExplicit(prefs, printer)) legacy.remove(CompatibilityPreference.SCALE_CONTENT);
+            }
+            return new CompatibilitySnapshot(legacy, pdf);
+        }
+    }
+
+    private PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format, CompatibilitySnapshot snapshot) {
+        this(configOpts, output, format, snapshot.legacy());
+        pdfCompatibility = snapshot.pdf();
+    }
+
+    public PdfCompatibility getPdfCompatibility() { return pdfCompatibility; }
 
     // Capture a consistent preference snapshot for each job.
     PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format,

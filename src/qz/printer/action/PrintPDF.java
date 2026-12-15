@@ -19,9 +19,11 @@ import org.codehaus.jettison.json.JSONArray;
 import org.codehaus.jettison.json.JSONException;
 import org.codehaus.jettison.json.JSONObject;
 import qz.common.Constants;
+import qz.common.PdfCompatibility;
 import qz.printer.PrintOptions;
 import qz.printer.PrintOutput;
 import qz.printer.action.pdf.BookBundle;
+import qz.printer.action.pdf.CompatibilityPdfPrintable;
 import qz.printer.action.pdf.PDFWrapper;
 import qz.utils.ConnectionUtilities;
 import qz.utils.PrintingUtilities;
@@ -35,6 +37,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.print.PageFormat;
 import java.awt.print.Paper;
+import java.awt.print.Printable;
 import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
 import java.io.*;
@@ -252,6 +255,8 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         }
 
         BookBundle bundle = new BookBundle();
+        PdfCompatibility compatibility = options.getPdfCompatibility();
+        int ordinal = 0;
 
         for(PDDocument doc : printables) {
             PageFormat page = job.getPageFormat(null);
@@ -300,11 +305,32 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
                 }
             }
 
-            PDFWrapper wrapper = new PDFWrapper(doc, scale, false, ignoreTransparency, altFontRendering,
+            ordinal++;
+            Scaling pageScale = switch (compatibility.mode()) {
+                case FIT -> Scaling.SCALE_TO_FIT;
+                case ACTUAL -> Scaling.ACTUAL_SIZE;
+                default -> scale;
+            };
+            PDFWrapper wrapper = new PDFWrapper(doc, pageScale, false, ignoreTransparency, altFontRendering,
                                                 (float)(useDensity * pxlOpts.getUnits().as1Inch()),
                                                 false, pxlOpts.getOrientation(), hints);
 
-            bundle.append(wrapper, page, doc.getNumberOfPages());
+            Printable printable = wrapper;
+            if (compatibility.mode() == PdfCompatibility.Mode.CUSTOM || compatibility.mode() == PdfCompatibility.Mode.SMART) {
+                // Avoid overriding explicitly inherited physical sizes, application-defined crops or virtual sizes.
+                if ((pxlOpts.getSize() != null && pxlOpts.getSize().isInherited()) || pxlOpts.getBounds() != null || docWidth > 0 || docHeight > 0 ||
+                        (SystemUtilities.isMac() && pxlOpts.getOrientation() == PrintOptions.Orientation.REVERSE_LANDSCAPE)) {
+                    if (compatibility.diagnostics()) log.info("DMB PDF page {}: explicit sizing/crop or reverse landscape; preserving application behavior", ordinal);
+                } else {
+                    printable = new CompatibilityPdfPrintable(doc, compatibility, wrapper, altFontRendering, ignoreTransparency,
+                            (float)(useDensity * pxlOpts.getUnits().as1Inch()), hints, ordinal);
+                }
+            }
+            if (compatibility.diagnostics() && (compatibility.mode() == PdfCompatibility.Mode.APPLICATION ||
+                    compatibility.mode() == PdfCompatibility.Mode.FIT || compatibility.mode() == PdfCompatibility.Mode.ACTUAL)) {
+                log.info("DMB PDF page {}: {}", ordinal, pageScale);
+            }
+            bundle.append(printable, page, doc.getNumberOfPages());
         }
 
         if (pxlOpts.getSpoolSize() > 0 && bundle.getNumberOfPages() > pxlOpts.getSpoolSize()) {

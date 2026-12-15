@@ -310,7 +310,6 @@ public class TrayManager {
             advancedMenu.add(new JSeparator());
         }
         advancedMenu.add(sitesItem);
-        advancedMenu.add(createPrintCompatibilityMenu());
         if (SystemUtilities.isLinux()) {
             CompatibilityPreference option = CompatibilityPreference.LINUX_NATIVE_TRAY;
             JCheckBoxMenuItem nativeTray = new JCheckBoxMenuItem(option.getLabel(), option.isEnabled());
@@ -357,6 +356,7 @@ public class TrayManager {
         JMenuItem exitItem = new JMenuItem("Exit", iconCache.getIcon(EXIT_ICON));
         exitItem.addActionListener(exitListener);
 
+        popup.add(createPrintCompatibilityMenu());
         popup.add(advancedMenu);
         popup.add(reloadItem);
         popup.add(aboutItem);
@@ -370,33 +370,10 @@ public class TrayManager {
     }
 
 
-    private JMenu createPrintCompatibilityMenu() {
-        JMenu menu = new JMenu("Print Compatibility");
-        menu.setIcon(iconCache.getIcon(PRINT_COMPATIBILITY_ICON));
-        java.util.EnumMap<CompatibilityPreference, JCheckBoxMenuItem> items =
-                new java.util.EnumMap<>(CompatibilityPreference.class);
-        for (CompatibilityPreference option : CompatibilityPreference.printOptions()) {
-            JCheckBoxMenuItem item = new JCheckBoxMenuItem(option.getLabel(), option.isEnabled());
-            item.addActionListener(e -> {
-                if (!saveCompatibilityPreferences(java.util.Map.of(option, item.isSelected()))) {
-                    item.setSelected(option.isEnabled());
-                }
-            });
-            items.put(option, item);
-            menu.add(item);
-        }
-        menu.addSeparator();
-        JMenuItem reset = new JMenuItem("Reset to standard QZ Tray settings");
-        reset.addActionListener(e -> {
-            java.util.EnumMap<CompatibilityPreference, Boolean> values =
-                    new java.util.EnumMap<>(CompatibilityPreference.class);
-            items.keySet().forEach(option -> values.put(option, false));
-            if (saveCompatibilityPreferences(values)) {
-                items.forEach((option, item) -> item.setSelected(option.isEnabled()));
-            }
-        });
-        menu.add(reset);
-        return menu;
+    private JMenuItem createPrintCompatibilityMenu() {
+        JMenuItem item = new JMenuItem("Print Compatibility...", iconCache.getIcon(PRINT_COMPATIBILITY_ICON));
+        item.addActionListener(e -> SwingUtilities.invokeLater(() -> new PrintCompatibilityDialog(getUserPrefs()).setVisible(true)));
+        return item;
     }
 
     private boolean saveCompatibilityPreferences(java.util.Map<CompatibilityPreference, Boolean> values) {
