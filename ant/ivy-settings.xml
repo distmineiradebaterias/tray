@@ -8,6 +8,8 @@
     <include url="${ivy.default.settings.dir}/ivysettings-main-chain.xml"/>
     <include url="${ivy.default.settings.dir}/ivysettings-default-chain.xml"/>
     <resolvers>
+        <!-- DMB: alternate official Maven Central endpoint, preserving the default resolver as fallback. -->
+        <ibiblio name="maven-central-direct" m2compatible="true" root="https://repo.maven.apache.org/maven2/"/>
         <!-- Custom Repos here -->
         <ibiblio name="gluonhq" m2compatible="true" root="https://nexus.gluonhq.com/nexus/content/repositories/releases/"/>
         <ibiblio name="apache-snapshots" m2compatible="true" root="https://repository.apache.org/content/groups/snapshots/"/>
@@ -15,6 +17,8 @@
         <chain name="default" returnFirst="true" checkmodified="true" changingPattern=".*SNAPSHOT">
             <!-- These two are magic lines from the default conf -->
             <resolver ref="local"/>
+            <resolver ref="shared"/>
+            <resolver ref="maven-central-direct"/>
             <resolver ref="main" />
 
             <!-- Custom Repos here -->
