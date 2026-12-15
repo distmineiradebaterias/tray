@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   ubuntu:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
     runs-on: [ubuntu-latest]
     strategy:
       matrix:
@@ -44,6 +45,7 @@ jobs:
           ant nsis
 
   macos:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
     runs-on: [macos-latest]
     strategy:
       matrix:
@@ -75,6 +77,7 @@ jobs:
           ant nsis
 
   windows:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
     runs-on: [windows-latest]
     strategy:
       matrix:
@@ -134,3 +137,74 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "QZ Tray $GITHUB_REF_NAME" --notes "DMB custom build. Unsigned installers; validate on physical printers before publication."
+
+  # One-time promotion of the tested master build. No recompilation.
+  publish_validated_build:
+    if: github.repository == 'distmineiradebaterias/tray' && github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '49440999059'
+      SOURCE_SHA: c64cb36969bb2a2f184867f1ee210f0662eabcf1
+      RELEASE_TAG: dmb-2.3.1-1
+    steps:
+      - name: Verify successful source build and artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "master" and .event == "push" and .status == "completed" and .conclusion == "success" and .path == ".github/workflows/build.yaml"' run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" > jobs.json
+          jq -e '[.jobs[] | select(.name != "release")] | length == 7 and all(.[]; .conclusion == "success")' jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
+          jq -e '.artifacts | length == 7 and all(.[]; .expired == false and .size_in_bytes > 0)' artifacts.json
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to publish against an unverified target."
+            exit 1
+          fi
+      - name: Download original installers and calculate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --dir artifacts
+          mkdir release
+          for platform in linux-x86_64 linux-aarch64 linux-riscv64 macos-x86_64 macos-aarch64 windows-x86_64 windows-aarch64; do
+            case "$platform" in
+              linux-*) ext=run ;;
+              macos-*) ext=pkg ;;
+              windows-*) ext=exe ;;
+            esac
+            mapfile -t files < <(find "artifacts/qz-tray-$platform" -type f -name "*.$ext")
+            test "${#files[@]}" -eq 1
+            test -s "${files[0]}"
+            cp "${files[0]}" "release/qz-tray-$RELEASE_TAG-$platform.$ext"
+          done
+          cd release
+          sha256sum qz-tray-* > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Create draft, verify assets and publish latest release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          First DMB custom release, based on QZ Tray upstream 2.3.1-SNAPSHOT (2859d30).
+
+          - Persistent opt-in Print Compatibility preferences; upstream print behavior by default.
+          - Native Linux tray preference and printer menu icon.
+          - ICU4J 79.1 and updated build actions.
+          - Seven installers from successful Build #28, with SHA-256 checksums.
+
+          The application reports 2.3.1-SNAPSHOT internally. Installers are unsigned.
+          EOF
+          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --draft --title "QZ Tray 2.3.1 — DMB" --notes-file notes.md
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft | jq -e '.isDraft and (.assets | length == 8 and all(.[]; .size > 0))'
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
