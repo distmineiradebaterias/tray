@@ -29,6 +29,53 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y makeself printer-driver-cups-pdf
+      - name: Diagnose Maven access from Linux runner
+        shell: bash
+        run: |
+          java -version
+          ant -version
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+            url="$base/org/testng/testng/7.12.0/testng-7.12.0.pom"
+            echo "curl probe: $url"
+            curl --silent --show-error --location --connect-timeout 10 --max-time 25 --output /dev/null --write-out 'HTTP %{http_code}, remote %{remote_ip}, TLS verify %{ssl_verify_result}\n' "$url" || true
+          done
+          cat > /tmp/DmbMavenProbe.java <<'JAVA'
+          import java.net.URI;
+          import javax.net.ssl.HttpsURLConnection;
+          class DmbMavenProbe {
+              public static void main(String[] args) {
+                  for (String base : args) {
+                      HttpsURLConnection connection = null;
+                      try {
+                          var url = URI.create(base + "/org/testng/testng/7.12.0/testng-7.12.0.pom").toURL();
+                          connection = (HttpsURLConnection) url.openConnection();
+                          connection.setConnectTimeout(10000);
+                          connection.setReadTimeout(15000);
+                          System.out.println("Java HTTPS " + url + ": HTTP " + connection.getResponseCode());
+                      } catch (Exception ex) {
+                          System.out.println("Java HTTPS " + base + ": " + ex.getClass().getName() + ": " + ex.getMessage());
+                      } finally {
+                          if (connection != null) connection.disconnect();
+                      }
+                  }
+              }
+          }
+          JAVA
+          java /tmp/DmbMavenProbe.java https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2
+      - name: Resolve Java dependencies with bounded retries
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Ivy dependency resolution attempt $attempt of 3"
+            if ant -verbose -Dtarget.arch=${{ matrix.arch }} ivy-deps; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 30))"
+            fi
+          done
+          echo "::error::Java dependency resolution failed after three attempts. See Maven probes and verbose Ivy logs."
+          exit 1
       - run: ant -Dtarget.arch=${{ matrix.arch }} makeself
       - uses: actions/upload-artifact@v7
         with:
