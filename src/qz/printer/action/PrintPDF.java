@@ -25,6 +25,7 @@ import qz.printer.PrintOutput;
 import qz.printer.action.pdf.BookBundle;
 import qz.printer.action.pdf.CompatibilityPdfPrintable;
 import qz.printer.action.pdf.PDFWrapper;
+import qz.ui.PrintPreviewDialog;
 import qz.utils.ConnectionUtilities;
 import qz.utils.PrintingUtilities;
 import qz.utils.SystemUtilities;
@@ -333,6 +334,17 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
             bundle.append(printable, page, doc.getNumberOfPages());
         }
 
+        // One preview for the complete prepared PDF job, before any spooling or copies.
+        if (options.isPreviewBeforePrint()) {
+            long feedDpi = Math.round(pxlOpts.getDensity() * pxlOpts.getUnits().as1Inch());
+            long crossDpi = Math.round(pxlOpts.getCrossDensity() * pxlOpts.getUnits().as1Inch());
+            String resolution = feedDpi <= 0 ? "" : (crossDpi > 0 && crossDpi != feedDpi ?
+                    crossDpi + "×" + feedDpi + " DPI" : feedDpi + " DPI");
+            if (!PrintPreviewDialog.confirm(bundle, output.getPrintService().getName(), pxlOpts.getCopies(), resolution)) {
+                throw new java.awt.print.PrinterAbortException("Printing cancelled in preview");
+            }
+        }
+
         if (pxlOpts.getSpoolSize() > 0 && bundle.getNumberOfPages() > pxlOpts.getSpoolSize()) {
             int jobNum = 1;
             int offset = 0;
@@ -412,3 +424,4 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         altFontRendering = false;
     }
 }
+

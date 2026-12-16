@@ -33,6 +33,7 @@ public final class CompatibilityPdfPrintable implements Printable {
     private boolean analyzed;
     private Rectangle2D detected;
     private boolean reported;
+    private String previewDecision = "";
 
     public CompatibilityPdfPrintable(PDDocument document, PdfCompatibility settings, Printable original,
                                      boolean alternateFonts, boolean ignoreTransparency, float dpi,
@@ -101,6 +102,8 @@ public final class CompatibilityPdfPrintable implements Printable {
             g.translate(plan.x(), plan.y());
             g.scale(plan.scale(), plan.scale());
             if (settings.crop()) g.clip(region);
+            previewDecision = (settings.mode() == PdfCompatibility.Mode.SMART ? "Smart Scaling" : "Custom scale") +
+                    " · " + Math.round(plan.scale()*1000)/10.0 + "%";
             report("source " + Math.round(SmartScaling.mm(w)) + "x" + Math.round(SmartScaling.mm(h)) +
                     " mm; content " + Math.round(SmartScaling.mm(region.getWidth())) + "x" + Math.round(SmartScaling.mm(region.getHeight())) +
                     " mm; scale " + Math.round(plan.scale()*1000)/10.0 + "%");
@@ -113,11 +116,14 @@ public final class CompatibilityPdfPrintable implements Printable {
         return renderer;
     }
     private int fallback(Graphics graphics, PageFormat format, int index, String reason) throws PrinterException {
+        previewDecision = reason + (original instanceof PDFWrapper wrapper ? " · " + wrapper.previewDecision(format) : "");
         report(reason + "; using application behavior");
         return original.print(graphics, format, index);
     }
+    public String previewDecision() { return previewDecision; }
     private void report(String message) {
         if (!reported && settings.diagnostics()) log.info("DMB PDF page {}: {}", ordinal, message);
         reported = true;
     }
 }
+

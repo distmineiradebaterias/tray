@@ -46,6 +46,21 @@ public class BookBundle extends Book {
     }
 
 
+    /** Preview directly, without advancing the stateful print/spool wrapper. */
+    public int paintPreview(Graphics graphics, PageFormat format, int pageIndex) throws PrinterException {
+        Printable printable = getPrintable(pageIndex);
+        int first = pageIndex;
+        while (first > 0 && getPrintable(first - 1) == printable) first--;
+        return printable.print(graphics, format, pageIndex - first);
+    }
+
+    public String previewDecision(int pageIndex) {
+        Printable printable = getPrintable(pageIndex);
+        if (printable instanceof CompatibilityPdfPrintable compatibility) return compatibility.previewDecision();
+        if (printable instanceof PDFWrapper wrapper) return wrapper.previewDecision(getPageFormat(pageIndex));
+        return "";
+    }
+
     /** Printable wrapper to ensure proper reading of multiple documents across spooling */
     private class PrintingPress implements Printable {
         private int pageOffset;
@@ -78,3 +93,4 @@ public class BookBundle extends Book {
     }
 
 }
+

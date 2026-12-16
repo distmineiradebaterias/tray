@@ -1,43 +1,47 @@
-# DMB Print Compatibility — experimental source build
+# DMB Print Compatibility — categorized profiles and PDF preview
 
-## Scope
+## Access and behavior
 
-This change replaces the old Advanced > Print Compatibility checkbox submenu with a top-level `Print Compatibility...` Swing dialog. It preserves the existing global legacy overrides, including the Linux native tray preference in its existing menu. PDF profiles are local settings and cannot be set through the web API. A job snapshots its settings at creation.
+Open the tray menu **Print Compatibility...**. Select **Global defaults** or an installed printer (or a stored offline profile). Select **Use printer-specific settings** for a complete independent profile, or clear it to inherit global settings. Edits are staged when switching profiles; Save applies to future jobs, Cancel discards edits. Restore profile defaults clears the selected profile's overrides and preview.
 
-- Global defaults and profiles named by the exact Java print-service name. New profiles are opt-in; deselect the printer-specific checkbox to inherit the global profile.
-- Five PDF scaling modes: Respect application settings, Force fit to paper, Actual size, Custom percentage and experimental Smart Scaling. Save applies to subsequent jobs, Cancel discards staged edits.
-- Without an explicit PDF profile, existing `dmb.compatibility.print.scaleContent` continues to operate exactly as before. An explicit PDF profile supersedes that legacy flag for PDF only; the legacy flag still applies to non-PDF jobs. Other legacy flags remain global and unchanged until edited. Reset restores the selected PDF profile, not the legacy checkboxes.
-- Custom and Smart use per-page geometry, proportional scaling, safety margin, alignment, offsets, optional manual source region and diagnostics. The preserve-native option bypasses these transformations for pages matching the target paper size. Default tolerance is 3 mm to treat 4 x 6 inches (101.6 x 152.4 mm) and 100 x 150 mm as equivalent. Change it if the desired matching rule differs.
-- Smart detects visible pixels using a bounded low-resolution render, includes isolated marks, retains up to 3 mm of surrounding source space, and fits the padded region into the target imageable area. Enlargement is disabled by default. No marketplace-specific content detection, OCR, label text or network services. The final rendering uses the original PDF and existing PDFBox renderer, with rasterization if requested by the application. It does not save a modified PDF. Detection images are temporary and the cached geometry contains no label data.
-- Upstream BookBundle, spooling, copies and page range processing are retained. New PDF logic does not apply to RAW, ZPL, ESC/POS, HTML or image jobs. Manual cropping can remove information; leave it off for mixed batches. Negative offsets and fixed scaling may clip content.
+Each override checkbox controls a complete parameter/group. A cleared group respects website options; an enabled group excludes the website option and uses the local selection. "Local default" means the original QZ/driver fallback when the site option is omitted (not necessarily a hardware-specific default).
 
-## Suggested first physical test
+| Tab | Groups |
+|---|---|
+| Scaling | Override scaling: Fit, Actual size, Custom percentage (PDF), Smart Scaling (PDF); native-page preservation, tolerance, enlargement, safety margin, alignment and offsets |
+| Paper | Override paper size (local default, A4, Letter, 100 x 150 mm, custom dimensions), paper source (local tray name, blank = default), duplex |
+| Layout | Override all four margins together; override source bounds (full page or manual PDF region) |
+| Orientation | Override orientation and rotation independently |
+| Rendering | Override density (DPI) and rasterization independently |
+| Others | Preview before print (PDF) and diagnostics |
 
-1. Retain a known-good installed build and current preferences. Do not deploy this source build before CI passes.
-2. Restore any experimental CUPS `scaling`, `print-scaling`, and `fit-to-page` settings to their previous values. Confirm physical paper size (100 x 150 mm) and driver settings.
-3. In `Print Compatibility...`, select `XP-420B-DMB`, enable `Use printer-specific PDF settings`, choose `Smart Scaling (experimental)`. Keep preserve-native enabled, allow enlargement disabled, 3 mm tolerance, 1.5 mm safety margin, Top left, offsets 0, crop off. Enable diagnostics.
-4. Leave legacy overrides in their previous state initially; in particular an explicit PDF profile takes precedence over legacy Ignore Scaling. Test a known-good native Mercado Livre label and DANFE before the problematic pages. Print one Shopee and one Melhor Envio label, then a mixed batch; check page count and order, content and scan all barcodes and QR codes. Repeat with the same PDF if available and compare actual printed sizes.
-5. Review `Advanced > Diagnostic > View logs (live feed)` for `DMB PDF page`. If Smart does not apply, the reason should appear (for example, application-defined bounds, inherited paper size, explicit virtual page size, unsupported geometry, blank page, or raster limit). Logs from the new logic contain dimensions and decisions, not label contents.
-6. To test manual percentage, choose Custom percentage (e.g., 95%). This is a fixed percentage of the PDF's original content, not a percentage of the automatic fit; it is NOT the solution for mixed Shopee/Melhor Envio batches. To disable the new logic, choose Respect application settings (for the explicit PDF profile) or remove the printer profile to inherit the global settings. To restore the historical behavior exactly, remove new profile keys and retain the legacy preferences, or reinstall the known-good build.
+The marker on each tab indicates at least one active group or local option. Local dimensions are in mm independently of the website units; local DPI is dots per inch. Fit and Actual size also apply to compatible non-PDF pixel jobs; Smart and Custom scaling and manual source regions are PDF-only. Preview does not affect HTML, image or RAW jobs. Local tray names and driver features must be supported by the selected printer. Overrides do not affect security prompts or website permissions.
 
-## Build and tests
+### Migration
 
-The supplied source snapshot requires JDK 25 and the existing Ivy dependencies, including PDFBox 3.0.9-SNAPSHOT. Use the repository's existing Actions workflow or `ant unit-tests` / `ant testng` and the appropriate installer target. No dependencies or build workflows have been changed by this feature commit.
+Existing global legacy flags and PDF profiles remain readable; jobs using an unedited/unversioned profile keep their previous print behavior. When a profile is deliberately changed and saved, the old settings are presented as the categorized groups and stored in the version-2 profile keys. A previously explicit Smart/Custom/Fit/Actual PDF mode becomes an enabled Scaling group, with all existing numeric settings retained. Old manual PDF crop settings appear under Layout. Legacy flags are not deleted, so other unedited profiles retain their prior behavior. Version-2 specific profiles are independent of global overrides. An old explicit APPLICATION PDF profile with a legacy global Scale flag is displayed as respecting site scaling; saving that profile now uses the unified group policy. Smart/Custom override site scaling for PDF and use local fit as the fallback; non-PDF scaling remains site-controlled for those two PDF-only modes.
 
-Independent test (JDK 21 or newer; does not require PDFBox):
+### Recommended XP-420B-DMB configuration
 
-```sh
-mkdir -p /tmp/qz-dmb-check
-javac -d /tmp/qz-dmb-check src/qz/common/PdfCompatibility.java src/qz/printer/action/pdf/SmartScaling.java test/qz/printer/action/pdf/SmartScalingSelfTest.java
-java -Djava.awt.headless=true -cp /tmp/qz-dmb-check qz.printer.action.pdf.SmartScalingSelfTest
-```
+Select the XP-420B-DMB profile and ensure it is printer-specific. Enable Override scaling and select Smart Scaling (experimental). Keep preserve-native on, enlargement off, 3 mm tolerance, 1.5 mm safety margin, Top left, offsets zero. Leave other groups at their existing state initially, especially paper size if CUPS already provides 100 x 150 mm. Enable Others > Preview before print (PDF) to inspect a job before approving it.
 
-`CompatibilityPdfTests` adds TestNG regression cases using PDFBox and synthetic documents (native page delegation and two A4 pages with very different content sizes in vector/raster paths). Run these in CI; they are not a substitute for testing the actual Bling PDF and physical printer.
+## Preview
 
-## Limits and status
+The PDF job prepares its original BookBundle, page formats, page ranges and scaling wrappers as usual. Before any spooling or copies are submitted, an enabled local preview opens a native modal dialog. Only **Print** permits the original complete job to proceed; **Cancel**, Escape or the window close button throws PrinterAbortException, so the website receives the existing printing-cancelled response. Closing during a render waits for that render to finish before disposing the underlying PDF resources. Concurrent preview jobs are serialized.
 
-The source-level implementation and independent geometry/profile tests are complete. The full QZ build and PDFBox integration tests have NOT run in the editing environment (JDK 21 only, PDFBox SNAPSHOT absent, external dependency downloads blocked). Swing editor compiled against minimal API stubs, not the full QZ dependencies; actual visual behavior and platform tray behavior are not verified. The original Bling PDFs were not supplied; synthetic geometry is illustrative, not measured. Smart Scaling is opt-in and experimental. PDFBox documents known Graphics2D clipping limitations; manual source cropping and vector/raster rendering must be verified against the real build. Keep manual crop off for production batches. PDFBox rendering of large or complex PDFs may be expensive despite bounded analysis resolution; validate representative large batches. Content detection cannot guarantee retention of every faint mark or barcode quiet zone. The code falls back to application behavior for unsupported inputs, explicit application sizing/crop, missing reliable detected bounds, or raster size limits. The Print Lab preview, per-printer rendering/DPI overrides beyond the existing global legacy settings, and import/export are future work.
+The compact top bar contains the printer, media size, available DPI information, previous/next, editable page number, total, and zoom (Fit / 50 / 100 / 150 / 200%). Left/right and Home/End navigate; Escape cancels. The footer holds per-page scaling/fallback text, optional printable-area guides, Cancel and Print. The initial window uses at most 90% of the active monitor's usable bounds (excluding taskbar/dock) and fits the full page to both viewport dimensions. Zoom uses scrollbars rather than enlarging the window. Preview zoom never changes print geometry. The window is capped when moved to a smaller display.
 
-## Integration
+Rendering takes place off the Swing event thread, on demand, with one retained preview image capped at 3 million pixels and 4096 pixels per side. The actual prepared Printable is drawn into a white image with the actual PageFormat; the stateful print/spool wrapper is not advanced by navigation. Preview is an estimate before driver/firmware adjustments; the driver's actual margins, rasterization, calibration and media can differ. Underlying PDFBox rendering can still allocate temporary raster buffers depending on document size and print DPI. No document content is persisted by the preview. A graphical desktop is required; if an enabled preview cannot open, the job fails rather than silently printing.
 
-The feature sources are based on the supplied tray-master snapshot. This commit integrates them into the experimental branch, preserving its existing CI fixes. Do not merge into master or publish a production release before CI and physical print validation.
+## Smart Scaling safeguards
+
+Smart detects visible pixels using bounded low-resolution analysis, retains up to 3 mm of surrounding source space, then applies proportional placement using the original PDF rendering path. Native-page preservation bypasses transformations for matching paper sizes. Custom/Smart retain the previous safeguards for explicitly inherited paper size, site-supplied virtual page size, website source bounds (unless overridden), malformed geometry, blank pages and unsupported raster sizes. Manual source cropping can remove information; keep it disabled unless necessary. Diagnostic output contains geometry and decisions, not document content. Verify barcodes and QR codes on actual printed labels.
+
+## Validation
+
+- Existing independent SmartScaling geometry/profile checks.
+- PrintProfilePreviewSelfTest: legacy migration, isolation/inheritance, preview disabled by default, mixed-size media, reverse navigation, printable-area clipping, spool state independence and bounded bitmap size.
+- CompatibilityPdfTests: real PDFBox vector/raster/native/mixed-size path plus preview using the same prepared wrapper.
+- PrintProfileOptionsTests: site parameters are preserved outside enabled groups; custom paper, all margins, DPI and rasterization use local values, in both inch/mm jobs.
+
+Use the existing CI (JDK 25, existing Ivy dependencies including PDFBox 3.0.9-SNAPSHOT) and test actual labels on the intended printer after a successful build. No release or master update is part of this change. Test specifically with mixed Shopee/Mercado Livre/Melhor Envio PDFs, cancelled jobs, different page ranges, multiple copies, and low-resolution/multi-monitor desktops. A successful software render is not proof of physical barcode readability or printer-driver fidelity.

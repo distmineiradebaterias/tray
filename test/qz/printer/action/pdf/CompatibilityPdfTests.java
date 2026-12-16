@@ -8,6 +8,7 @@ import org.apache.pdfbox.printing.Scaling;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 import qz.common.PdfCompatibility;
+import qz.ui.PrintPreviewDialog;
 import java.awt.*;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
@@ -15,6 +16,7 @@ import java.awt.print.*;
 
 /** Exercises the real PDFBox path, including vector and raster rendering, without a physical printer. */
 public class CompatibilityPdfTests {
+    @Test public void profileAndPreviewRegression() throws Exception { PrintProfilePreviewSelfTest.run(); }
     @Test public void geometryAndProfiles() { SmartScalingSelfTest.run(); }
     private static PageFormat paper() {
         PageFormat format = new PageFormat(); Paper p = new Paper();
@@ -58,8 +60,18 @@ public class CompatibilityPdfTests {
                     Assert.assertTrue(ink.getWidth() > SmartScaling.pt(85),"label fills useful width");
                     Assert.assertTrue(ink.getHeight() < 425,"label fits target height");
                     Assert.assertTrue(image.getRGB(0,0)==Color.WHITE.getRGB(),"top margin remains white");
+                    BookBundle bundle = new BookBundle();
+                    bundle.append(wrapper,paper());
+                    BufferedImage preview = PrintPreviewDialog.renderPage(bundle,paper(),0);
+                    try {
+                        Rectangle2D previewInk=SmartScaling.contentBounds(preview,paper().getWidth(),paper().getHeight());
+                        Assert.assertNotNull(previewInk);
+                        Assert.assertTrue(previewInk.getWidth()>SmartScaling.pt(85),"preview uses the same scaling plan");
+                        Assert.assertTrue(preview.getRGB(0,0)==Color.WHITE.getRGB(),"preview preserves white margin");
+                    } finally {preview.flush();}
                 }
             }
         }
     }
 }
+

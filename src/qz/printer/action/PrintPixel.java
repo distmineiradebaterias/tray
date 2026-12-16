@@ -68,7 +68,9 @@ public abstract class PrintPixel {
         final float CONVERT = pxlOpts.getUnits().toInches() * 72f;
 
         log.trace("DPI: [{}x{}]\tCNV: {}", pxlOpts.getDensity(), pxlOpts.getCrossDensity(), CONVERT);
-        if (pxlOpts.getDensity() > 0) {
+        if (pxlOpts.getLocalDpi() > 0) {
+            attributes.add(new PrinterResolution(pxlOpts.getLocalDpi(), pxlOpts.getLocalDpi(), PrinterResolution.DPI));
+        } else if (pxlOpts.getDensity() > 0) {
             double cross = pxlOpts.getCrossDensity();
             if (cross == 0) { cross = pxlOpts.getDensity(); }
 
@@ -238,3 +240,4 @@ public abstract class PrintPixel {
     }
 
 }
+

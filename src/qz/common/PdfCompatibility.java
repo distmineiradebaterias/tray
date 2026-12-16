@@ -21,6 +21,12 @@ public record PdfCompatibility(Mode mode, double percent, boolean preserve, bool
     public static final PdfCompatibility DEFAULT = new PdfCompatibility(Mode.APPLICATION, 100, true,
             false, 3, 1.5, Alignment.TOP_LEFT, 0, 0, false, 0, 0, 105, 150, false);
 
+    /** Diagnostics remain independent of the scaling override. */
+    public PdfCompatibility applicationMode() {
+        return new PdfCompatibility(Mode.APPLICATION, percent, preserve, enlarge, tolerance, margin, alignment,
+                offsetX, offsetY, false, cropX, cropY, cropWidth, cropHeight, diagnostics);
+    }
+
     public static String prefix(String printer) {
         return printer == null ? ROOT : ROOT + "printer." +
                 Base64.getUrlEncoder().withoutPadding().encodeToString(printer.getBytes(StandardCharsets.UTF_8)) + ".";
@@ -84,3 +90,4 @@ public record PdfCompatibility(Mode mode, double percent, boolean preserve, bool
         catch (IllegalArgumentException | NullPointerException ignored) { return fallback; }
     }
 }
+

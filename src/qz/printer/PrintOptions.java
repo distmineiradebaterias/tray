@@ -8,6 +8,7 @@ import org.apache.logging.log4j.Logger;
 import qz.App;
 import qz.common.CompatibilityPreference;
 import qz.common.PdfCompatibility;
+import qz.common.PrintProfile;
 import qz.common.Sluggable;
 import qz.utils.LoggerUtilities;
 import qz.utils.PrintingUtilities;
@@ -38,6 +39,7 @@ public class PrintOptions {
     private Raw rawOptions = new Raw();
     private Default defOptions = new Default();
     private PdfCompatibility pdfCompatibility = PdfCompatibility.DEFAULT;
+    private boolean previewBeforePrint;
 
     /**
      * Parses the provided JSON Object into relevant Pixel and Raw options
@@ -46,38 +48,59 @@ public class PrintOptions {
         this(configOpts, output, format, snapshot(output, format));
     }
 
-    private record CompatibilitySnapshot(Set<CompatibilityPreference> legacy, PdfCompatibility pdf) {}
+    private record CompatibilitySnapshot(Set<CompatibilityPreference> ignored, PdfCompatibility pdf, PrintProfile profile) {}
 
     private static CompatibilitySnapshot snapshot(PrintOutput output, PrintingUtilities.Format format) {
         java.util.Properties prefs = App.getUserPrefs();
-        if (prefs == null) return new CompatibilitySnapshot(java.util.EnumSet.noneOf(CompatibilityPreference.class), PdfCompatibility.DEFAULT);
+        String printer = output != null && output.isSetService() ? output.getPrintService().getName() : null;
+        if (prefs == null) return new CompatibilitySnapshot(java.util.EnumSet.noneOf(CompatibilityPreference.class), PdfCompatibility.DEFAULT, null);
         synchronized (prefs) {
-            Set<CompatibilityPreference> legacy = CompatibilityPreference.enabledPrintOptions(prefs);
+            PrintProfile profile = PrintProfile.read(prefs, printer);
             PdfCompatibility pdf = PdfCompatibility.DEFAULT;
-            if (format == PrintingUtilities.Format.PDF) {
-                String printer = output != null && output.isSetService() ? output.getPrintService().getName() : null;
-                pdf = PdfCompatibility.read(prefs, printer);
-                // An explicit PDF profile supersedes legacy global Ignore Scaling for PDFs only.
-                if (PdfCompatibility.isExplicit(prefs, printer)) legacy.remove(CompatibilityPreference.SCALE_CONTENT);
+            Set<CompatibilityPreference> ignored;
+            if (!profile.versioned()) {
+                // Preserve old preferences and behavior until this profile is explicitly saved.
+                ignored = CompatibilityPreference.enabledPrintOptions(prefs);
+                if (format == PrintingUtilities.Format.PDF) {
+                    pdf = profile.pdf();
+                    if (PdfCompatibility.isExplicit(prefs, printer)) ignored.remove(CompatibilityPreference.SCALE_CONTENT);
+                }
+                return new CompatibilitySnapshot(ignored, pdf, null);
             }
-            return new CompatibilitySnapshot(legacy, pdf);
+            ignored = profile.overrides();
+            // Smart/custom modes are PDF-exclusive; other formats retain their site scaling in these modes.
+            if (format != PrintingUtilities.Format.PDF &&
+                    (profile.pdf().mode() == PdfCompatibility.Mode.SMART || profile.pdf().mode() == PdfCompatibility.Mode.CUSTOM))
+                ignored.remove(CompatibilityPreference.SCALE_CONTENT);
+            if (format == PrintingUtilities.Format.PDF) pdf = profile.enabled(CompatibilityPreference.SCALE_CONTENT) ? profile.pdf() : profile.pdf().applicationMode();
+            return new CompatibilitySnapshot(ignored, pdf, profile);
         }
     }
 
     private PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format, CompatibilitySnapshot snapshot) {
-        this(configOpts, output, format, snapshot.legacy());
+        this(configOpts, output, format, snapshot.ignored(), snapshot.profile());
         pdfCompatibility = snapshot.pdf();
+        previewBeforePrint = format == PrintingUtilities.Format.PDF && snapshot.profile() != null && snapshot.profile().preview();
     }
 
     public PdfCompatibility getPdfCompatibility() { return pdfCompatibility; }
+    public boolean isPreviewBeforePrint() { return previewBeforePrint; }
 
     // Capture a consistent preference snapshot for each job.
     PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format,
                  Set<CompatibilityPreference> compatibility) {
+        this(configOpts, output, format, compatibility, null);
+    }
+
+    PrintOptions(JSONObject configOpts, PrintOutput output, PrintingUtilities.Format format,
+                 Set<CompatibilityPreference> compatibility, PrintProfile profile) {
         if (compatibility.contains(CompatibilityPreference.SCALE_CONTENT)) {
             psOptions.scaleContent = false;
         }
-        if (configOpts == null) { return; }
+        if (configOpts == null) {
+            if (profile == null) return;
+            configOpts = new JSONObject();
+        }
         if (!compatibility.isEmpty()) log.debug("Local print compatibility overrides: {}", compatibility);
 
         //check for raw options
@@ -418,6 +441,8 @@ public class PrintOptions {
             }
         }
 
+        if (profile != null) applyLocalOverrides(profile, format, compatibility);
+
         //grab any useful service defaults
         PrinterResolution defaultRes = null;
         if (output.isSetService()) {
@@ -445,7 +470,7 @@ public class PrintOptions {
                 defOptions.density = 60000d / psOptions.getUnits().getDPIUnits();
             }
         }
-        if ((psOptions.isRasterize() || format == PrintingUtilities.Format.IMAGE) && psOptions.getDensity() <= 1) {
+        if ((psOptions.isRasterize() || format == PrintingUtilities.Format.IMAGE) && psOptions.getLocalDpi() == 0 && psOptions.getDensity() <= 1) {
             psOptions.density = defOptions.density;
             psOptions.crossDensity = defOptions.density;
         }
@@ -463,6 +488,69 @@ public class PrintOptions {
         }
     }
 
+
+    /** Local overrides are applied after parsing the site options, before resolving service defaults.
+     * Local dimensions are always millimeters and DPI is always dots per inch. */
+    private void applyLocalOverrides(PrintProfile profile, PrintingUtilities.Format format, Set<CompatibilityPreference> ignored) {
+        double mm = psOptions.units.as1Inch() / 25.4;
+        if (ignored.contains(CompatibilityPreference.SCALE_CONTENT)) {
+            psOptions.scaleContent = profile.pdf().mode() != PdfCompatibility.Mode.ACTUAL;
+        }
+        if (ignored.contains(CompatibilityPreference.SIZE)) {
+            String mode = profile.value("paperMode", "Local default");
+            switch (mode) {
+                case "A4" -> psOptions.size = new Size(210 * mm, 297 * mm, true);
+                case "Letter" -> psOptions.size = new Size(215.9 * mm, 279.4 * mm, true);
+                case "100 x 150 mm" -> psOptions.size = new Size(100 * mm, 150 * mm, true);
+                case "Custom" -> psOptions.size = new Size(profile.number("paperWidth", 100, 1, 1000) * mm,
+                        profile.number("paperHeight", 150, 1, 1000) * mm, true);
+                default -> { }
+            }
+        }
+        if (ignored.contains(CompatibilityPreference.PRINTER_TRAY)) {
+            String tray = profile.value("tray", "").trim();
+            psOptions.printerTray = tray.isEmpty() ? null : tray;
+        }
+        if (ignored.contains(CompatibilityPreference.DUPLEX)) {
+            psOptions.duplex = switch (profile.value("duplex", "Local default")) {
+                case "Single sided" -> Sides.ONE_SIDED;
+                case "Long edge" -> Sides.DUPLEX;
+                case "Short edge" -> Sides.TUMBLE;
+                default -> null;
+            };
+        }
+        if (ignored.contains(CompatibilityPreference.MARGINS) && "Custom".equals(profile.value("marginsMode", "Local default"))) {
+            Margins m = new Margins();
+            m.top = profile.number("marginTop", 0, 0, 100) * mm;
+            m.bottom = profile.number("marginBottom", 0, 0, 100) * mm;
+            m.left = profile.number("marginLeft", 0, 0, 100) * mm;
+            m.right = profile.number("marginRight", 0, 0, 100) * mm;
+            psOptions.margins = m;
+        }
+        if (ignored.contains(CompatibilityPreference.BOUNDS) && format == PrintingUtilities.Format.PDF &&
+                "Manual region (PDF)".equals(profile.value("boundsMode", "Full page")) &&
+                !(profile.enabled(CompatibilityPreference.SCALE_CONTENT) &&
+                    (profile.pdf().mode() == PdfCompatibility.Mode.SMART || profile.pdf().mode() == PdfCompatibility.Mode.CUSTOM))) {
+            psOptions.bounds = new Bounds(profile.number("boundsX", 0, 0, 1000) * mm, profile.number("boundsY", 0, 0, 1000) * mm,
+                    profile.number("boundsWidth", 105, 1, 1000) * mm, profile.number("boundsHeight", 150, 1, 1000) * mm);
+        }
+        if (ignored.contains(CompatibilityPreference.ORIENTATION)) {
+            try { psOptions.orientation = Orientation.valueOf(profile.value("orientation", "Local default")); }
+            catch (IllegalArgumentException ignoredValue) { psOptions.orientation = null; }
+        }
+        if (ignored.contains(CompatibilityPreference.ROTATION)) psOptions.rotation = profile.number("rotation", 0, 0, 270);
+        if (ignored.contains(CompatibilityPreference.DENSITY) && "Custom".equals(profile.value("densityMode", "Local default"))) {
+            // Retain the exact local DPI for print attributes, even for jobs using mm/cm.
+            psOptions.localDpi = (int)Math.round(profile.number("dpi", 203, 1, 2400));
+            psOptions.density = psOptions.localDpi / (double)psOptions.units.as1Inch();
+            psOptions.crossDensity = psOptions.density;
+        }
+        if (ignored.contains(CompatibilityPreference.RASTERIZE)) {
+            String mode = profile.value("rasterize", "Local default");
+            if ("Rasterize".equals(mode)) psOptions.rasterize = true;
+            else if ("Do not rasterize".equals(mode)) psOptions.rasterize = false;
+        }
+    }
 
     public Raw getRawOptions() {
         return rawOptions;
@@ -525,6 +613,7 @@ public class PrintOptions {
         private ColorType colorType = ColorType.COLOR;                              //Color / black&white
         private int copies = 1;                                                     //Job copies
         private double crossDensity = 0;                                            //Cross feed density
+        private int localDpi = 0;                                                   //Explicit local DPI, independent of job units
         private double density = 0;                                                 //Pixel density (DPI or DPMM), feed density if crossDensity is defined
         private Object dithering = RenderingHints.VALUE_DITHER_DEFAULT;             //Image dithering
         private Sides duplex = null;                                                //Multi-siding TODO: API should also default to null
@@ -554,6 +643,8 @@ public class PrintOptions {
         public int getCopies() {
             return copies;
         }
+
+        public int getLocalDpi() { return localDpi; }
 
         public double getCrossDensity() {
             return crossDensity;
@@ -834,3 +925,4 @@ public class PrintOptions {
         }
     }
 }
+
