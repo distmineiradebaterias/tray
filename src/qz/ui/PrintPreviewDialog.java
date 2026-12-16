@@ -36,7 +36,9 @@ public final class PrintPreviewDialog extends JDialog {
     private final JScrollPane scroll = new JScrollPane(canvas);
     private int index;
     private boolean rendering, closed, closePending, accepted, failed;
+    private final PreviewPageCache pageCache = new PreviewPageCache();
     private BufferedImage image;
+    private boolean imageCached;
     private PageFormat displayedFormat;
 
     public static Rectangle usableScreen() {
@@ -177,17 +179,50 @@ public final class PrintPreviewDialog extends JDialog {
         finishClose();
     }
     private void finishClose(){
-        closed=true;if(image!=null){image.flush();image=null;}dispose();
+        closed=true;
+        releaseDisplayed();
+        pageCache.clear();
+        dispose();
     }
+
+    private void releaseDisplayed(){
+        if(image!=null && !imageCached) image.flush();
+        image=null;
+        imageCached=false;
+    }
+
+    private void showPage(PreviewPageCache.Page rendered, boolean cached){
+        image=rendered.image();
+        imageCached=cached;
+        String decision=rendered.decision();
+        status.setText(decision.isBlank()?"Ready":decision);
+        status.setToolTipText(status.getText());
+    }
+
+    private void finishNavigation(){
+        previous.setEnabled(index>0);next.setEnabled(index+1<bundle.getNumberOfPages());page.setEnabled(true);
+        if(activity!=null) activity.update(PREVIEW_WAITING,failed?"Preview unavailable; waiting for confirmation":"Confirm or cancel the whole print job",0,0);
+        canvas.revalidate();canvas.repaint();
+        scroll.getViewport().setViewPosition(new Point(0,0));
+    }
+
     private void navigate(int target){
         if(rendering||closed||closePending)return;
         index=Math.max(0,Math.min(target,bundle.getNumberOfPages()-1));page.setText(Integer.toString(index+1));
-        rendering=true;failed=false;
+        failed=false;
+        releaseDisplayed();
+        displayedFormat=(PageFormat)bundle.getPageFormat(index).clone();
+        updateMedia();
+        PreviewPageCache.Page cached=pageCache.get(index);
+        if(cached!=null){
+            showPage(cached,true);
+            finishNavigation();
+            return;
+        }
+        rendering=true;
         previous.setEnabled(false);next.setEnabled(false);page.setEnabled(false);
         if(activity!=null) activity.update(PREVIEW_OPENING,"Rendering page "+(index+1)+" of "+bundle.getNumberOfPages(),0,0);
-        if(image!=null){image.flush();image=null;}
-        displayedFormat=(PageFormat)bundle.getPageFormat(index).clone();
-        updateMedia();status.setText("Rendering page "+(index+1)+"…");canvas.revalidate();canvas.repaint();
+        status.setText("Rendering page "+(index+1)+"…");status.setToolTipText(status.getText());canvas.revalidate();canvas.repaint();
         final int requested=index;
         final PageFormat format=displayedFormat;
         new SwingWorker<BufferedImage,Void>(){
@@ -208,18 +243,14 @@ public final class PrintPreviewDialog extends JDialog {
                 try {
                     BufferedImage rendered=get();
                     if(closePending){if(rendered!=null)rendered.flush();finishClose();return;}
-                    image=rendered;
-                    status.setText(decision.isBlank()?"Ready":decision);
-                    status.setToolTipText(status.getText());
+                    PreviewPageCache.Page entry=new PreviewPageCache.Page(rendered,decision);
+                    showPage(entry,pageCache.put(requested,entry));
                 } catch(Exception ex){
                     if(closePending){finishClose();return;}
                     failed=true;status.setText("Preview unavailable — Print or Cancel");
                     status.setToolTipText("This page could not be rendered for preview. Print will still attempt the full job.");
                 }
-                previous.setEnabled(index>0);next.setEnabled(index+1<bundle.getNumberOfPages());page.setEnabled(true);
-                if(activity!=null) activity.update(PREVIEW_WAITING,failed?"Preview unavailable; waiting for confirmation":"Confirm or cancel the whole print job",0,0);
-                canvas.revalidate();canvas.repaint();
-                scroll.getViewport().setViewPosition(new Point(0,0));
+                finishNavigation();
             }
         }.execute();
     }

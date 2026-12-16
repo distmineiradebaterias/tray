@@ -71,3 +71,11 @@ Use the existing CI (JDK 25, existing Ivy dependencies including PDFBox 3.0.9-SN
   and clickable website/social/source links in About. The upstream protocol
   identity, certificate identities, app paths, executable and installed package
   names remain QZ Tray-compatible.
+
+- The preview keeps an in-memory least-recently-used cache of up to six completed
+  page bitmaps (24 MiB of retained pixel data). Revisiting a cached page restores
+  its image and scaling decision without invoking the PDF renderer. Larger pages
+  may reduce the number retained; in-flight rendering can require additional
+  memory. Zoom and guides redraw the same preview bitmap. The cache is discarded
+  at confirmation or cancellation, never shared between jobs, never saved to
+  disk, and never used for final print rendering.

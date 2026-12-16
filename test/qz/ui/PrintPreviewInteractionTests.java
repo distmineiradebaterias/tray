@@ -9,6 +9,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.print.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** No physical printer required. A deliberately blocked preview verifies safe print handoff. */
 public class PrintPreviewInteractionTests {
@@ -51,6 +53,49 @@ public class PrintPreviewInteractionTests {
             });
             executor.shutdownNow();
         }
+    }
+
+    @Test(timeOut=20000)
+    public void revisitingPageUsesCachedRender() throws Exception {
+        if(GraphicsEnvironment.isHeadless()) throw new SkipException("Desktop required for modal preview test");
+        BookBundle bundle=new BookBundle();
+        AtomicInteger first=new AtomicInteger(),second=new AtomicInteger();
+        PageFormat format=new PageFormat();
+        bundle.append((g,f,i)->{first.incrementAndGet();return Printable.PAGE_EXISTS;},format);
+        bundle.append((g,f,i)->{second.incrementAndGet();return Printable.PAGE_EXISTS;},format);
+        ExecutorService executor=Executors.newSingleThreadExecutor();
+        Future<Boolean> confirm=executor.submit(()->PrintPreviewDialog.confirm(bundle,"Test printer",1,"203 DPI"));
+        try {
+            awaitEnabled("›");
+            SwingUtilities.invokeAndWait(()->findButton(findPreview(),"›").doClick(0));
+            awaitEnabled("‹");
+            SwingUtilities.invokeAndWait(()->{
+                PrintPreviewDialog dialog=findPreview();
+                findButton(dialog,"‹").doClick(0);
+                Assert.assertTrue(findButton(dialog,"›").isEnabled(),"Cache hit must restore navigation immediately");
+                Assert.assertEquals(first.get(),1,"Page 1 must not render again");
+                Assert.assertEquals(second.get(),1);
+                findButton(dialog,"Print").doClick(0);
+            });
+            Assert.assertTrue(confirm.get(6,TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void awaitEnabled(String text) throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+        AtomicBoolean enabled=new AtomicBoolean();
+        while(System.nanoTime()<deadline){
+            SwingUtilities.invokeAndWait(()->{
+                PrintPreviewDialog dialog=findPreview();
+                JButton button=dialog==null?null:findButton(dialog,text);
+                enabled.set(button!=null && button.isEnabled());
+            });
+            if(enabled.get())return;
+            Thread.sleep(25);
+        }
+        Assert.fail("Preview navigation did not become enabled: "+text);
     }
 
     private static PrintPreviewDialog findPreview() {
