@@ -54,6 +54,19 @@ public class PDFWrapper implements Printable {
         return printable.print(graphics, pageFormat, pageIndex);
     }
 
+    public String previewDecision(PageFormat format) {
+        if (scaling == Scaling.ACTUAL_SIZE) return "Actual size (100%)";
+        if (document.getNumberOfPages() != 1 || document.getPage(0).getUserUnit() != 1) return scaling.toString();
+        PDRectangle box = document.getPage(0).getCropBox();
+        boolean rotated = Math.floorMod(document.getPage(0).getRotation(), 180) == 90;
+        double w = rotated ? box.getHeight() : box.getWidth(), h = rotated ? box.getWidth() : box.getHeight();
+        if (!(w > 0 && h > 0)) return scaling.toString();
+        double factor = Math.min(format.getImageableWidth() / w, format.getImageableHeight() / h);
+        if (!Double.isFinite(factor) || factor <= 0) return scaling.toString();
+        if (scaling == Scaling.SCALE_TO_FIT) return String.format(java.util.Locale.ROOT, "Fit to paper (%.1f%%)", factor * 100);
+        return scaling.toString();
+    }
+
     private void adjustPrintForOrientation(Graphics g, PageFormat format, int page) {
         PDRectangle bounds = document.getPage(page).getBBox();
         double docWidth = bounds.getWidth();
@@ -88,3 +101,4 @@ public class PDFWrapper implements Printable {
     }
 
 }
+

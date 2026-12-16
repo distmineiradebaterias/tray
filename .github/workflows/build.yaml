@@ -13,9 +13,11 @@ permissions:
 
 jobs:
   ubuntu:
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
-    runs-on: [ubuntu-latest]
+    runs-on: [ubuntu-24.04]
     strategy:
+      fail-fast: false
+      # Reduce cold-cache Maven bursts; the last architecture can reuse a sibling's cache.
+      max-parallel: 2
       matrix:
         java: [25]
         arch: [x86_64, aarch64, riscv64]
@@ -25,9 +27,79 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: 'liberica'
-      - run: sudo apt-get update
-      - run: sudo apt-get install makeself printer-driver-cups-pdf
+      - name: Restore Ivy dependency cache
+        id: ivy-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.ivy2/cache
+          key: ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-${{ matrix.arch }}
+          restore-keys: |
+            ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-
+            ivy-linux-v1-${{ matrix.java }}-
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y makeself printer-driver-cups-pdf
+      - name: Diagnose Maven access from Linux runner
+        shell: bash
+        run: |
+          java -version
+          ant -version
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+            url="$base/org/testng/testng/7.12.0/testng-7.12.0.pom"
+            echo "curl probe: $url"
+            curl --silent --show-error --location --connect-timeout 10 --max-time 25 --output /dev/null --write-out 'HTTP %{http_code}, remote %{remote_ip}, TLS verify %{ssl_verify_result}\n' "$url" || true
+          done
+          cat > /tmp/DmbMavenProbe.java <<'JAVA'
+          import java.net.URI;
+          import javax.net.ssl.HttpsURLConnection;
+          class DmbMavenProbe {
+              public static void main(String[] args) {
+                  for (String base : args) {
+                      HttpsURLConnection connection = null;
+                      try {
+                          var url = URI.create(base + "/org/testng/testng/7.12.0/testng-7.12.0.pom").toURL();
+                          connection = (HttpsURLConnection) url.openConnection();
+                          connection.setConnectTimeout(10000);
+                          connection.setReadTimeout(15000);
+                          System.out.println("Java HTTPS " + url + ": HTTP " + connection.getResponseCode());
+                      } catch (Exception ex) {
+                          System.out.println("Java HTTPS " + base + ": " + ex.getClass().getName() + ": " + ex.getMessage());
+                      } finally {
+                          if (connection != null) connection.disconnect();
+                      }
+                  }
+              }
+          }
+          JAVA
+          java /tmp/DmbMavenProbe.java https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2
+      - name: Resolve Java dependencies with bounded retries
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Ivy dependency resolution attempt $attempt of 3"
+            if ant -verbose -Dtarget.arch=${{ matrix.arch }} ivy-deps; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 30))"
+            fi
+          done
+          echo "::error::Java dependency resolution failed after three attempts. See Maven probes and verbose Ivy logs."
+          exit 1
+      - name: Save resolved Ivy dependency cache
+        if: steps.ivy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.ivy2/cache
+          key: ${{ steps.ivy-cache.outputs.cache-primary-key }}
       - run: ant -Dtarget.arch=${{ matrix.arch }} makeself
+      - name: Verify native access configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -p out/dist/qz-tray.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx 'Enable-Native-Access: ALL-UNNAMED'
+          grep -F -- '--enable-native-access=ALL-UNNAMED' out/dist/qz-tray
       - uses: actions/upload-artifact@v7
         with:
           name: qz-tray-linux-${{ matrix.arch }}
@@ -39,15 +111,16 @@ jobs:
           ant testng
           # Run policy tests again, but as root
           sudo JAVA_HOME="$JAVA_HOME" JAVACMD="$JAVA_HOME/bin/java" ant -Dtestng.pattern="**/policy/**" testng
-          sudo DEBUG=true out/qz-tray-*.run
-          /opt/qz-tray/qz-tray --version
+          # Fail if a native library attempts restricted access without permission.
+          sudo DEBUG=true QZ_OPTS=--illegal-native-access=deny out/qz-tray-*.run
+          QZ_OPTS=--illegal-native-access=deny /opt/qz-tray/qz-tray --version
           sudo apt-get install nsis
           ant nsis
 
   macos:
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
     runs-on: [macos-latest]
     strategy:
+      fail-fast: false
       matrix:
         java: [25]
         arch: [x86_64, aarch64]
@@ -77,9 +150,9 @@ jobs:
           ant nsis
 
   windows:
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1') }}
     runs-on: [windows-latest]
     strategy:
+      fail-fast: false
       matrix:
         java: [25]
         arch: [x86_64, aarch64]
@@ -137,74 +210,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "QZ Tray $GITHUB_REF_NAME" --notes "DMB custom build. Unsigned installers; validate on physical printers before publication."
-
-  # One-time promotion of the tested master build. No recompilation.
-  publish_validated_build:
-    if: github.repository == 'distmineiradebaterias/tray' && github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.head_commit.message == 'Publish validated build 28 as dmb-2.3.1-1'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SOURCE_RUN: '49440999059'
-      SOURCE_SHA: c64cb36969bb2a2f184867f1ee210f0662eabcf1
-      RELEASE_TAG: dmb-2.3.1-1
-    steps:
-      - name: Verify successful source build and artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
-          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "master" and .event == "push" and .status == "completed" and .conclusion == "success" and .path == ".github/workflows/build.yaml"' run.json
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" > jobs.json
-          jq -e '[.jobs[] | select(.name != "release")] | length == 7 and all(.[]; .conclusion == "success")' jobs.json
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
-          jq -e '.artifacts | length == 7 and all(.[]; .expired == false and .size_in_bytes > 0)' artifacts.json
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite."
-            exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Tag already exists; refusing to publish against an unverified target."
-            exit 1
-          fi
-      - name: Download original installers and calculate checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --dir artifacts
-          mkdir release
-          for platform in linux-x86_64 linux-aarch64 linux-riscv64 macos-x86_64 macos-aarch64 windows-x86_64 windows-aarch64; do
-            case "$platform" in
-              linux-*) ext=run ;;
-              macos-*) ext=pkg ;;
-              windows-*) ext=exe ;;
-            esac
-            mapfile -t files < <(find "artifacts/qz-tray-$platform" -type f -name "*.$ext")
-            test "${#files[@]}" -eq 1
-            test -s "${files[0]}"
-            cp "${files[0]}" "release/qz-tray-$RELEASE_TAG-$platform.$ext"
-          done
-          cd release
-          sha256sum qz-tray-* > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-      - name: Create draft, verify assets and publish latest release
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > notes.md <<'EOF'
-          First DMB custom release, based on QZ Tray upstream 2.3.1-SNAPSHOT (2859d30).
-
-          - Persistent opt-in Print Compatibility preferences; upstream print behavior by default.
-          - Native Linux tray preference and printer menu icon.
-          - ICU4J 79.1 and updated build actions.
-          - Seven installers from successful Build #28, with SHA-256 checksums.
-
-          The application reports 2.3.1-SNAPSHOT internally. Installers are unsigned.
-          EOF
-          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --draft --title "QZ Tray 2.3.1 — DMB" --notes-file notes.md
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft | jq -e '.isDraft and (.assets | length == 8 and all(.[]; .size > 0))'
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets

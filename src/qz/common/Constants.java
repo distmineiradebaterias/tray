@@ -32,6 +32,9 @@ public class Constants {
     public static final int BORDER_PADDING = 10;
 
     public static final String ABOUT_TITLE = "QZ Tray";
+    // Visible branding only. Preserve ABOUT_TITLE for probes, job names and upstream identity.
+    public static final String DISPLAY_TITLE = "QZ Tray Plus";
+    public static final String CUSTOM_REPO_URL = "https://github.com/distmineiradebaterias/tray";
     public static final String ABOUT_EMAIL = "support@qz.io";
     public static final String ABOUT_URL = "https://qz.io";
     public static final String ABOUT_COMPANY = "QZ Industries, LLC";

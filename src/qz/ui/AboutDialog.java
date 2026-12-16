@@ -67,7 +67,8 @@ public class AboutDialog extends BasicDialog implements Themeable {
     }
 
     public void initComponents() {
-        JLabel lblAbout = new EmLabel(Constants.ABOUT_TITLE, 3);
+        setTitle("About " + Constants.DISPLAY_TITLE);
+        JLabel lblAbout = new EmLabel(Constants.DISPLAY_TITLE, 2.1f, false);
 
         JPanel infoPanel = new JPanel();
         infoPanel.setLayout(new BoxLayout(infoPanel, BoxLayout.Y_AXIS));
@@ -90,7 +91,7 @@ public class AboutDialog extends BasicDialog implements Themeable {
             updateButton = new JButton();
             updateButton.setVisible(false);
             updateButton.addActionListener(evt -> {
-                try { Desktop.getDesktop().browse(new URL(Constants.ABOUT_DOWNLOAD_URL).toURI()); }
+                try { Desktop.getDesktop().browse(new URL(Constants.VERSION_DOWNLOAD_URL).toURI()); }
                 catch(Exception e) { log.error("", e); }
             });
             checkForUpdate();
@@ -104,12 +105,9 @@ public class AboutDialog extends BasicDialog implements Themeable {
             infoPanel.add(lblUpdate);
             infoPanel.add(updateButton);
             infoPanel.add(Box.createVerticalGlue());
-            infoPanel.add(new TextWrapLabel(String.format("%s is written and supported by %s.", Constants.ABOUT_TITLE, Constants.ABOUT_COMPANY)));
-            infoPanel.add(Box.createVerticalGlue());
-            infoPanel.add(new TextWrapLabel(String.format("If using %s commercially, please first reach out to the website publisher for support issues.", Constants.ABOUT_TITLE)));
-            infoPanel.add(Box.createVerticalGlue());
+            infoPanel.add(new JLabel("Independent custom build of QZ Tray"));
+            infoPanel.add(Box.createVerticalStrut(8));
             infoPanel.add(linkLibrary);
-            infoPanel.setPreferredSize(logo.getPreferredSize());
         } else {
             LinkLabel linkLabel = new LinkLabel(Constants.ABOUT_URL);
             linkLabel.setLinkLocation(Constants.ABOUT_URL);
@@ -133,13 +131,75 @@ public class AboutDialog extends BasicDialog implements Themeable {
         contentPanel.add(new JSeparator());
 
         if (!limitedDisplay) {
+            contentPanel.add(getCustomizationPanel());
+            contentPanel.add(new JSeparator());
             contentPanel.add(getSupportPanel());
         }
 
-        setContent(contentPanel, true);
+        JScrollPane scroll=new JScrollPane(contentPanel);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        Rectangle screen=PrintPreviewDialog.usableScreen();
+        Dimension preferred=contentPanel.getPreferredSize();
+        scroll.setPreferredSize(new Dimension(Math.min(preferred.width+18,Math.max(1,screen.width-70)),
+                Math.min(preferred.height+6,Math.max(1,screen.height-135))));
+        setContent(scroll, true);
         contentPanel.setDropTarget(createDropTarget());
         setHeader(headerBar = getHeaderBar());
         refreshHeader();
+    }
+
+    private static JPanel getCustomizationPanel() {
+        JPanel panel=new JPanel();
+        panel.setLayout(new BoxLayout(panel,BoxLayout.Y_AXIS));
+        panel.setBorder(new EmptyBorder(8,12,8,12));
+        panel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        addCredit(panel,"Customized for","Distribuidora Mineira de Baterias LTDA");
+        panel.add(linkRow(
+                customLink("distmineiradebaterias.com.br","http://distmineiradebaterias.com.br/",AboutLinkIcon.WEBSITE),
+                customLink("Source code",Constants.CUSTOM_REPO_URL,AboutLinkIcon.SOURCE)));
+        panel.add(Box.createVerticalStrut(10));
+        addCredit(panel,"Customization and development by","EduhCommerce");
+        panel.add(linkRow(
+                customLink("eduhcommerce.com.br","https://eduhcommerce.com.br/",AboutLinkIcon.WEBSITE),
+                customLink("Instagram","https://www.instagram.com/eduhcommerce",AboutLinkIcon.INSTAGRAM),
+                customLink("Facebook","https://www.facebook.com/eduhcommerce",AboutLinkIcon.FACEBOOK)));
+        panel.add(Box.createVerticalStrut(10));
+        addCredit(panel,"Original project",Constants.ABOUT_TITLE+" — "+Constants.ABOUT_COMPANY);
+        panel.add(linkRow(
+                customLink("qz.io",Constants.ABOUT_URL,AboutLinkIcon.WEBSITE),
+                customLink("Original source code","https://github.com/qzind/tray",AboutLinkIcon.SOURCE)));
+        JLabel support=new JLabel("For commercial use, contact the website publisher for support first.");
+        support.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(support);
+        return panel;
+    }
+
+    private static void addCredit(JPanel panel,String description,String name) {
+        JLabel label=new JLabel(description);
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(label);
+        JLabel credit=new JLabel(name);
+        credit.setAlignmentX(Component.LEFT_ALIGNMENT);
+        credit.setFont(credit.getFont().deriveFont(Font.BOLD,credit.getFont().getSize2D()+1));
+        panel.add(credit);
+    }
+
+    private static LinkLabel customLink(String text,String url,AboutLinkIcon icon) {
+        LinkLabel link=new LinkLabel(text);
+        link.setLinkLocation(url);
+        link.setIcon(icon);
+        link.setIconTextGap(4);
+        link.setToolTipText(url);
+        return link;
+    }
+
+    private static JPanel linkRow(LinkLabel... links) {
+        JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,8,2));
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        for(LinkLabel link:links) row.add(link);
+        return row;
     }
 
     private static JPanel getSupportPanel() {
@@ -152,7 +212,7 @@ public class AboutDialog extends BasicDialog implements Themeable {
         LinkLabel lblPrivacy = new LinkLabel("Privacy Policy", 0.9f, false);
         lblPrivacy.setLinkLocation(Constants.ABOUT_PRIVACY_URL);
 
-        JPanel supportPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 80, 10));
+        JPanel supportPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 16, 8));
         supportPanel.add(lblLicensing);
         supportPanel.add(lblSupport);
         supportPanel.add(lblPrivacy);

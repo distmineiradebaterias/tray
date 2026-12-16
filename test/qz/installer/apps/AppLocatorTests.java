@@ -109,7 +109,7 @@ public class AppLocatorTests {
     }
 
     @Test(dataProvider = "apps", priority = 5)
-    public void stoppedAppTests(AppFamily app) {
+    public void stoppedAppTests(AppFamily app) throws InterruptedException {
         if(!SPAWN_APPS) throw new SkipException("Skipping per request");
         HashMap<String,ResolvedApp> runningApps = AppLocator.getInstance().getRunningApps(findResolvedApps(app), null);
         for(Map.Entry<String,ResolvedApp> runningApp : runningApps.entrySet()) {
@@ -118,12 +118,16 @@ public class AppLocatorTests {
             log.info("[{}] found running as pid {} at '{}'", app, pid, resolvedApp.getExePath());
             ProcessHandle.of(Long.parseLong(pid)).ifPresent(ProcessHandle::destroy);
         }
-        // Give each app time to close
-        try {
+        // A browser may take longer than 200ms to finish shutting down on busy CI runners.
+        // Poll with a bounded deadline, keeping the original assertion (do not skip failures).
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        HashMap<String,ResolvedApp> remaining;
+        do {
+            remaining = AppLocator.getInstance().getRunningApps(findResolvedApps(app), null);
+            if (remaining.isEmpty()) break;
             Thread.sleep(SLEEP_TIME);
-        } catch(InterruptedException ignore) {}
-
-        // Make sure they all stopped
-        Assert.assertTrue(AppLocator.getInstance().getRunningApps(findResolvedApps(app), null).isEmpty(), String.format("No instances of %s should be running", app));
+        } while (System.nanoTime() < deadline);
+        remaining = AppLocator.getInstance().getRunningApps(findResolvedApps(app), null);
+        Assert.assertTrue(remaining.isEmpty(), String.format("No instances of %s should be running; remaining PIDs: %s", app, remaining.keySet()));
     }
 }

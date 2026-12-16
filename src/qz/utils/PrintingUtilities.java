@@ -19,6 +19,8 @@ import qz.printer.action.*;
 import qz.printer.info.NativePrinter;
 import qz.printer.status.CupsUtils;
 import qz.ws.PrintSocketClient;
+import qz.ui.PrintActivity;
+import static qz.ui.PrintActivity.Stage.*;
 
 import javax.print.PrintException;
 import java.awt.print.PrinterAbortException;
@@ -219,41 +221,50 @@ public class PrintingUtilities {
      * @param params  Params of call from web API
      */
     public static void processPrintRequest(Session session, String UID, JSONObject params) throws JSONException {
-        JSONArray printData = params.getJSONArray("data");
-        convertVersion(printData);
+        try (PrintActivity.Job activity = PrintActivity.begin()) {
+            JSONArray printData = params.getJSONArray("data");
+            convertVersion(printData);
 
-        // grab first data object to determine type for entire set
-        JSONObject firstData = printData.optJSONObject(0);
-        Type type = getPrintType(firstData);
-        Format format = getPrintFormat(type, firstData);
+            // grab first data object to determine type for entire set
+            JSONObject firstData = printData.optJSONObject(0);
+            Type type = getPrintType(firstData);
+            Format format = getPrintFormat(type, firstData);
 
-        PrintProcessor processor = PrintingUtilities.getPrintProcessor(format);
-        log.debug("Using {} to print", processor.getClass().getName());
+            activity.update(QUEUED,"Waiting for processing resources",0,0);
+            PrintProcessor processor = PrintingUtilities.getPrintProcessor(format);
+            log.debug("Using {} to print", processor.getClass().getName());
 
-        try {
-            PrintOutput output = new PrintOutput(params.optJSONObject("printer"));
-            PrintOptions options = new PrintOptions(params.optJSONObject("options"), output, format);
+            try {
+                PrintOutput output = new PrintOutput(params.optJSONObject("printer"));
+                activity.target(output);
+                PrintOptions options = new PrintOptions(params.optJSONObject("options"), output, format);
 
-            if(type != Type.RAW && !output.isSetService()) {
-                throw new Exception(String.format("%s cannot print to a raw %s", type, output.isSetFile() ? "file" : "host"));
+                if(type != Type.RAW && !output.isSetService()) {
+                    throw new Exception(String.format("%s cannot print to a raw %s", type, output.isSetFile() ? "file" : "host"));
+                }
+
+                activity.update(LOADING,"Loading and processing print data",0,0);
+                processor.parseData(printData, options);
+                activity.update(PREPARING,"Preparing print output",0,0);
+                processor.print(output, options);
+                activity.complete();
+                log.info("Printing complete");
+
+                PrintSocketClient.sendResult(session, UID, null);
             }
-
-            processor.parseData(params.getJSONArray("data"), options);
-            processor.print(output, options);
-            log.info("Printing complete");
-
-            PrintSocketClient.sendResult(session, UID, null);
-        }
-        catch(PrinterAbortException e) {
-            log.warn("Printing cancelled");
-            PrintSocketClient.sendError(session, UID, "Printing cancelled");
-        }
-        catch(Exception e) {
-            log.error("Failed to print", e);
-            PrintSocketClient.sendError(session, UID, e);
-        }
-        finally {
-            PrintingUtilities.releasePrintProcessor(processor);
+            catch(PrinterAbortException e) {
+                activity.cancel();
+                log.warn("Printing cancelled");
+                PrintSocketClient.sendError(session, UID, "Printing cancelled");
+            }
+            catch(Exception e) {
+                activity.fail();
+                log.error("Failed to print", e);
+                PrintSocketClient.sendError(session, UID, e);
+            }
+            finally {
+                PrintingUtilities.releasePrintProcessor(processor);
+            }
         }
     }
 
