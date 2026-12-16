@@ -65,8 +65,16 @@ public final class PrintCompatibilityDialog extends JDialog {
         JLabel title = new JLabel("Print Compatibility — DMB");
         title.setFont(title.getFont().deriveFont(Font.BOLD,title.getFont().getSize2D()+3));
         header.add(title);
-        header.add(field("Printer profile:", profiles));
-        header.add(specific); header.add(status);
+        // Keep the profile checkbox in the selector row, including Global defaults.
+        // A disabled checkbox reserves exactly the same space as an enabled one.
+        JPanel profileRow = new JPanel(new BorderLayout(8, 0));
+        profileRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        profileRow.add(field("Printer profile:", profiles), BorderLayout.CENTER);
+        profileRow.add(specific, BorderLayout.EAST);
+        profileRow.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                Math.max(30, profileRow.getPreferredSize().height)));
+        header.add(profileRow);
+        header.add(status);
         root.add(header, BorderLayout.NORTH);
 
         JPanel scaling = column();
@@ -206,7 +214,7 @@ public final class PrintCompatibilityDialog extends JDialog {
     private void refresh() {
         if(loading||current==null)return;
         boolean global=current.printer()==null, editable=global||specific.isSelected();
-        specific.setVisible(!global);
+        specific.setEnabled(!global);
         status.setText(editable?"Enabled groups replace website settings. Applied after Save.":"Inherits global settings.");
         for(CompatibilityPreference key:overrides.keySet()){
             overrides.get(key).setEnabled(editable); setEnabledTree(groupBodies.get(key),active(key));

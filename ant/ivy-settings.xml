@@ -8,24 +8,34 @@
     <include url="${ivy.default.settings.dir}/ivysettings-main-chain.xml"/>
     <include url="${ivy.default.settings.dir}/ivysettings-default-chain.xml"/>
     <resolvers>
-        <!-- DMB: alternate official Maven Central endpoint, preserving the default resolver as fallback. -->
+        <!-- DMB: Maven Central primary and documented Google Cloud mirror for transient rate limits. -->
         <ibiblio name="maven-central-direct" m2compatible="true" root="https://repo.maven.apache.org/maven2/"/>
+        <ibiblio name="maven-central-google" m2compatible="true" root="https://maven-central.storage-download.googleapis.com/maven2/"/>
         <!-- Custom Repos here -->
         <ibiblio name="gluonhq" m2compatible="true" root="https://nexus.gluonhq.com/nexus/content/repositories/releases/"/>
         <ibiblio name="apache-snapshots" m2compatible="true" root="https://repository.apache.org/content/groups/snapshots/"/>
 
-        <chain name="default" returnFirst="true" checkmodified="true" changingPattern=".*SNAPSHOT">
-            <!-- These two are magic lines from the default conf -->
+        <!-- Published release revisions are immutable: reuse Ivy metadata/artifact cache. -->
+        <chain name="default" returnFirst="true" checkmodified="false">
             <resolver ref="local"/>
             <resolver ref="shared"/>
             <resolver ref="maven-central-direct"/>
-            <resolver ref="main" />
+            <resolver ref="main"/>
+            <resolver ref="maven-central-google"/>
+            <resolver ref="apache-snapshots"/>
+        </chain>
 
-            <!-- Custom Repos here -->
+        <!-- Retain the prior refresh behavior for changing Maven SNAPSHOT revisions. -->
+        <chain name="changing-snapshots" returnFirst="true" checkmodified="true" changingPattern=".*SNAPSHOT">
+            <resolver ref="local"/>
+            <resolver ref="shared"/>
+            <resolver ref="maven-central-direct"/>
+            <resolver ref="main"/>
             <resolver ref="apache-snapshots"/>
         </chain>
     </resolvers>
     <modules>
+        <module organisation=".*" name=".*" revision=".*SNAPSHOT" matcher="regexp" resolver="changing-snapshots"/>
         <!-- <module organisation="org.openjfx" name=".*" resolver="gluonhq"/> -->
     </modules>
 </ivysettings>

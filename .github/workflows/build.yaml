@@ -16,6 +16,8 @@ jobs:
     runs-on: [ubuntu-24.04]
     strategy:
       fail-fast: false
+      # Reduce cold-cache Maven bursts; the last architecture can reuse a sibling's cache.
+      max-parallel: 2
       matrix:
         java: [25]
         arch: [x86_64, aarch64, riscv64]
@@ -25,6 +27,14 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: 'liberica'
+      - name: Restore Ivy dependency cache
+        id: ivy-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.ivy2/cache
+          key: ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-${{ matrix.arch }}
+          restore-keys: |
+            ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-
       - name: Install Linux build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 update
@@ -34,7 +44,7 @@ jobs:
         run: |
           java -version
           ant -version
-          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
             url="$base/org/testng/testng/7.12.0/testng-7.12.0.pom"
             echo "curl probe: $url"
             curl --silent --show-error --location --connect-timeout 10 --max-time 25 --output /dev/null --write-out 'HTTP %{http_code}, remote %{remote_ip}, TLS verify %{ssl_verify_result}\n' "$url" || true
@@ -61,7 +71,7 @@ jobs:
               }
           }
           JAVA
-          java /tmp/DmbMavenProbe.java https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2
+          java /tmp/DmbMavenProbe.java https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2
       - name: Resolve Java dependencies with bounded retries
         shell: bash
         run: |
@@ -76,7 +86,19 @@ jobs:
           done
           echo "::error::Java dependency resolution failed after three attempts. See Maven probes and verbose Ivy logs."
           exit 1
+      - name: Save resolved Ivy dependency cache
+        if: steps.ivy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.ivy2/cache
+          key: ${{ steps.ivy-cache.outputs.cache-primary-key }}
       - run: ant -Dtarget.arch=${{ matrix.arch }} makeself
+      - name: Verify native access configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -p out/dist/qz-tray.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx 'Enable-Native-Access: ALL-UNNAMED'
+          grep -F -- '--enable-native-access=ALL-UNNAMED' out/dist/qz-tray
       - uses: actions/upload-artifact@v7
         with:
           name: qz-tray-linux-${{ matrix.arch }}
@@ -88,8 +110,9 @@ jobs:
           ant testng
           # Run policy tests again, but as root
           sudo JAVA_HOME="$JAVA_HOME" JAVACMD="$JAVA_HOME/bin/java" ant -Dtestng.pattern="**/policy/**" testng
-          sudo DEBUG=true out/qz-tray-*.run
-          /opt/qz-tray/qz-tray --version
+          # Fail if a native library attempts restricted access without permission.
+          sudo DEBUG=true QZ_OPTS=--illegal-native-access=deny out/qz-tray-*.run
+          QZ_OPTS=--illegal-native-access=deny /opt/qz-tray/qz-tray --version
           sudo apt-get install nsis
           ant nsis
 

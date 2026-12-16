@@ -152,6 +152,8 @@
             <manifest>
                 <attribute name="Application-Name" value="${project.name}"/>
                 <attribute name="Main-Class" value="qz.App"/>
+                <!-- QZ loads its platform-specific JNI libraries from the executable JAR. -->
+                <attribute name="Enable-Native-Access" value="ALL-UNNAMED"/>
                 <attribute name="Permissions" value="all-permissions"/>
                 <attribute name="Multi-Release" value="true"/>
             </manifest>
