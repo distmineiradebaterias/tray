@@ -26,6 +26,8 @@ import qz.printer.action.pdf.BookBundle;
 import qz.printer.action.pdf.CompatibilityPdfPrintable;
 import qz.printer.action.pdf.PDFWrapper;
 import qz.ui.PrintPreviewDialog;
+import qz.ui.PrintActivity;
+import static qz.ui.PrintActivity.Stage.*;
 import qz.utils.ConnectionUtilities;
 import qz.utils.PrintingUtilities;
 import qz.utils.SystemUtilities;
@@ -79,6 +81,7 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         double convert = 72.0 / pxlOpts.getUnits().as1Inch();
 
         for(int i = 0; i < printData.length(); i++) {
+            PrintActivity.progress(LOADING,"Loading PDF "+(i+1)+" of "+printData.length(),i,printData.length());
             JSONObject data = printData.getJSONObject(i);
             HashSet<Integer> pagesToPrint = new HashSet<>();
 
@@ -258,8 +261,12 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         BookBundle bundle = new BookBundle();
         PdfCompatibility compatibility = options.getPdfCompatibility();
         int ordinal = 0;
+        PrintActivity.Job activity=PrintActivity.current();
+        if(activity!=null) activity.pages(printables.size());
+        PrintActivity.Stage layoutStage=compatibility.mode()==PdfCompatibility.Mode.APPLICATION?PREPARING:SCALING;
 
         for(PDDocument doc : printables) {
+            PrintActivity.progress(layoutStage,"Preparing page "+(ordinal+1)+" of "+printables.size(),ordinal,printables.size());
             PageFormat page = job.getPageFormat(null);
             if (pxlOpts.getSize() != null && pxlOpts.getSize().isInherited()) {
                 applyInheritedSize(page, doc.getPage(0));

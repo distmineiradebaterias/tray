@@ -1,6 +1,8 @@
 package qz.ui;
 
 import qz.printer.action.pdf.BookBundle;
+import qz.common.Constants;
+import static qz.ui.PrintActivity.Stage.*;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -20,6 +22,8 @@ public final class PrintPreviewDialog extends JDialog {
     private static final double MAX_PIXELS = 3_000_000;
     private static final int MAX_SIDE = 4096;
     private final BookBundle bundle;
+    private final PrintActivity.Job activity;
+    private final AtomicBoolean stopPreview = new AtomicBoolean();
     private final String printer;
     private final int copies;
     private final String resolution;
@@ -57,6 +61,8 @@ public final class PrintPreviewDialog extends JDialog {
     public static boolean confirm(BookBundle bundle,String printer,int copies,String resolution) throws PrinterException {
         if (GraphicsEnvironment.isHeadless()) throw new PrinterException("Print preview requires a graphical desktop.");
         boolean edt = SwingUtilities.isEventDispatchThread();
+        PrintActivity.Job activity = PrintActivity.current();
+        if (activity != null) activity.update(PREVIEW_QUEUED,"Waiting for preview availability",0,0);
         try {
             if (edt) {
                 if (!PREVIEW_LOCK.tryAcquire()) throw new PrinterException("Another print preview is open.");
@@ -65,12 +71,13 @@ public final class PrintPreviewDialog extends JDialog {
             Thread.currentThread().interrupt(); throw new PrinterAbortException("Print preview interrupted");
         }
         try {
-            if (edt) return new PrintPreviewDialog(bundle,printer,copies,resolution).open();
+            if (activity != null) activity.update(PREVIEW_OPENING,"Preparing page preview",0,0);
+            if (edt) return new PrintPreviewDialog(bundle,printer,copies,resolution,activity).open();
             AtomicReference<PrintPreviewDialog> dialog = new AtomicReference<>();
             AtomicBoolean interrupted = new AtomicBoolean();
             FutureTask<Boolean> task = new FutureTask<>(()->{
                 if(interrupted.get())return false;
-                PrintPreviewDialog d=new PrintPreviewDialog(bundle,printer,copies,resolution); dialog.set(d);
+                PrintPreviewDialog d=new PrintPreviewDialog(bundle,printer,copies,resolution,activity); dialog.set(d);
                 if(interrupted.get()){d.dispose();return false;}
                 return d.open();
             });
@@ -90,8 +97,9 @@ public final class PrintPreviewDialog extends JDialog {
         } finally { PREVIEW_LOCK.release(); }
     }
 
-    private PrintPreviewDialog(BookBundle bundle,String printer,int copies,String resolution) {
-        super((Frame)null,"Print Preview — DMB",true);
+    private PrintPreviewDialog(BookBundle bundle,String printer,int copies,String resolution,PrintActivity.Job activity) {
+        super((Frame)null,"Print Preview — "+Constants.DISPLAY_TITLE,true);
+        this.activity=activity;
         this.bundle=bundle; this.printer=printer; this.copies=copies; this.resolution=resolution;
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         setResizable(true);
@@ -118,7 +126,7 @@ public final class PrintPreviewDialog extends JDialog {
         footer.add(status,BorderLayout.CENTER);
         JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,5,0));actions.add(guides);actions.add(cancel);actions.add(print);
         footer.add(actions,BorderLayout.EAST);root.add(footer,BorderLayout.SOUTH);setContentPane(root);
-        print.setEnabled(false);
+        print.setEnabled(true);
         previous.addActionListener(e->navigate(index-1));next.addActionListener(e->navigate(index+1));
         page.addActionListener(e->{try{navigate(Integer.parseInt(page.getText().trim())-1);}catch(NumberFormatException ex){page.setText(Integer.toString(index+1));}});
         zoom.addActionListener(e->{canvas.revalidate();canvas.repaint();});
@@ -156,9 +164,16 @@ public final class PrintPreviewDialog extends JDialog {
     private boolean open(){navigate(0);setVisible(true);return accepted;}
     private void requestClose(boolean confirm){
         if(closed||closePending)return;
-        if(confirm&&(rendering||failed||image==null))return;
         accepted=confirm;
-        if(rendering){closePending=true;print.setEnabled(false);cancel.setEnabled(false);status.setText("Cancelling…");return;}
+        stopPreview.set(true); // cooperative stop; never cancel the SwingWorker Future prematurely
+        if(confirm && activity!=null) activity.update(PREVIEW_FINISHING,"Finishing preview safely",0,0);
+        if(rendering){
+            closePending=true;print.setEnabled(false);cancel.setEnabled(false);
+            status.setText(confirm?"Preparing print…":"Cancelling…");
+            // Keep the modal call blocked until doInBackground has truly exited. PDFBox/BookBundle
+            // are reused by printing and must not be accessed by both workers simultaneously.
+            return;
+        }
         finishClose();
     }
     private void finishClose(){
@@ -167,7 +182,9 @@ public final class PrintPreviewDialog extends JDialog {
     private void navigate(int target){
         if(rendering||closed||closePending)return;
         index=Math.max(0,Math.min(target,bundle.getNumberOfPages()-1));page.setText(Integer.toString(index+1));
-        rendering=true;print.setEnabled(false);previous.setEnabled(false);next.setEnabled(false);page.setEnabled(false);
+        rendering=true;failed=false;
+        previous.setEnabled(false);next.setEnabled(false);page.setEnabled(false);
+        if(activity!=null) activity.update(PREVIEW_OPENING,"Rendering page "+(index+1)+" of "+bundle.getNumberOfPages(),0,0);
         if(image!=null){image.flush();image=null;}
         displayedFormat=(PageFormat)bundle.getPageFormat(index).clone();
         updateMedia();status.setText("Rendering page "+(index+1)+"…");canvas.revalidate();canvas.repaint();
@@ -176,25 +193,32 @@ public final class PrintPreviewDialog extends JDialog {
         new SwingWorker<BufferedImage,Void>(){
             private String decision="";
             @Override protected BufferedImage doInBackground() throws Exception {
+                if(stopPreview.get()) return null;
                 BufferedImage result=renderPage(bundle,format,requested);
-                decision=bundle.previewDecision(requested);
-                return result;
+                try {
+                    if(!stopPreview.get()) decision=bundle.previewDecision(requested);
+                    return result;
+                } catch(RuntimeException | Error ex) {
+                    result.flush();
+                    throw ex;
+                }
             }
             @Override protected void done(){
                 rendering=false;
                 try {
                     BufferedImage rendered=get();
-                    if(closePending){rendered.flush();finishClose();return;}
+                    if(closePending){if(rendered!=null)rendered.flush();finishClose();return;}
                     image=rendered;
                     status.setText(decision.isBlank()?"Ready":decision);
                     status.setToolTipText(status.getText());
                 } catch(Exception ex){
                     if(closePending){finishClose();return;}
-                    failed=true;status.setText("Preview failed — cancel this job");
-                    status.setToolTipText("Page could not be rendered.");
+                    failed=true;status.setText("Preview unavailable — Print or Cancel");
+                    status.setToolTipText("This page could not be rendered for preview. Print will still attempt the full job.");
                 }
                 previous.setEnabled(index>0);next.setEnabled(index+1<bundle.getNumberOfPages());page.setEnabled(true);
-                print.setEnabled(!failed&&image!=null);canvas.revalidate();canvas.repaint();
+                if(activity!=null) activity.update(PREVIEW_WAITING,failed?"Preview unavailable; waiting for confirmation":"Confirm or cancel the whole print job",0,0);
+                canvas.revalidate();canvas.repaint();
                 scroll.getViewport().setViewPosition(new Point(0,0));
             }
         }.execute();

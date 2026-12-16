@@ -282,6 +282,7 @@ public class PrintHTML extends PrintImage implements PrintProcessor {
                     .getSupportedAttributeValues(Copies.class, output.getPrintService().getSupportedDocFlavors()[0], null);
 
             try {
+                qz.ui.PrintActivity.submitting();
                 if (cSupport != null && cSupport.contains(pxlOpts.getCopies())) {
                     for(WebAppModel model : models) {
                         WebApp.print(job, model);

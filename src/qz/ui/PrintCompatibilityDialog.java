@@ -28,6 +28,7 @@ public final class PrintCompatibilityDialog extends JDialog {
     private final JCheckBox preserve = new JCheckBox("Preserve pages matching the paper size");
     private final JCheckBox enlarge = new JCheckBox("Allow content enlargement");
     private final JCheckBox diagnostics = new JCheckBox("Log per-page geometry and decisions (no document content)");
+    private final JCheckBox activity = new JCheckBox("Show print activity panel (all printers)");
     private final JCheckBox preview = new JCheckBox("Preview before print (PDF)");
     private final JSpinner percent = spinner(100, 10, 200, 1), tolerance = spinner(3, 0, 10, .5), safety = spinner(1.5, 0, 20, .5);
     private final JSpinner offsetX = spinner(0, -50, 50, .5), offsetY = spinner(0, -50, 50, .5);
@@ -63,7 +64,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         JPanel root = new JPanel(new BorderLayout(6, 6)); root.setBorder(new EmptyBorder(10,12,10,12));
         JPanel header = column();
-        JLabel title = new JLabel("Print Compatibility — DMB");
+        JLabel title = new JLabel("Print Compatibility — " + qz.common.Constants.DISPLAY_TITLE);
         title.setFont(title.getFont().deriveFont(Font.BOLD,title.getFont().getSize2D()+3));
         header.add(title);
         // Keep the profile checkbox in the selector row, including Global defaults.
@@ -125,6 +126,10 @@ public final class PrintCompatibilityDialog extends JDialog {
 
         JPanel others = column(); others.add(preview);
         others.add(new JLabel("Confirm the PDF job before it is sent to the printer."));
+        others.add(Box.createVerticalStrut(12)); others.add(activity);
+        activity.setSelected(PrintActivity.enabled(draft));
+        activity.setToolTipText("Show local job progress on the desktop; applies to every printer.");
+        others.add(new JLabel("Display print progress in the bottom-right corner."));
         others.add(Box.createVerticalStrut(12)); others.add(diagnostics);
         others.add(new JLabel("Advanced > Diagnostic > View logs (live feed)."));
         addTab("Others",PrintTabIcon.OTHERS,others);
@@ -292,6 +297,7 @@ public final class PrintCompatibilityDialog extends JDialog {
             Properties previous=new Properties(); previous.putAll(prefs);
             prefs.keySet().removeIf(k->k instanceof String&&((String)k).startsWith(PdfCompatibility.ROOT));
             for(String key:draft.stringPropertyNames())if(key.startsWith(PdfCompatibility.ROOT))prefs.setProperty(key,draft.getProperty(key));
+            prefs.setProperty(PrintActivity.PREFERENCE,Boolean.toString(activity.isSelected()));
             if(!prefs.save()){prefs.clear();prefs.putAll(previous);error("Could not save settings. Previous preferences were restored.");return;}
         }
         dispose();

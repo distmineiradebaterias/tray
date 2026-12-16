@@ -160,8 +160,10 @@ public class PrintRaw implements PrintProcessor {
                 ByteArrayBuilder bab = pages.get(j);
                 try {
                     if (output.isSetHost()) {
+                        qz.ui.PrintActivity.submitting();
                         printToHost(output.getHost(), output.getPort(), bab.toByteArray());
                     } else if (output.isSetFile()) {
+                        qz.ui.PrintActivity.submitting();
                         printToFile(output.getFile(), bab.toByteArray(), true);
                     } else {
                         if (rawOpts.isForceRaw()) {
@@ -176,6 +178,7 @@ public class PrintRaw implements PrintProcessor {
                             } else {
                                 tempFile = tempFiles.get(j);
                             }
+                            qz.ui.PrintActivity.submitting();
                             if(SystemUtilities.isWindows()) {
                                 // Placeholder only; not yet supported
                                 printToBackend(output.getNativePrinter(), tempFile, options, Backend.WIN32_WMI);
@@ -276,6 +279,7 @@ public class PrintRaw implements PrintProcessor {
 
     protected void waitForPrint(DocPrintJob printJob, Doc doc, PrintRequestAttributeSet attributes) throws PrintException {
         final AtomicBoolean finished = new AtomicBoolean(false);
+        final qz.ui.PrintActivity.Job activity = qz.ui.PrintActivity.current();
         printJob.addPrintJobListener(new PrintJobListener() {
             @Override
             public void printDataTransferCompleted(PrintJobEvent printJobEvent) {
@@ -292,12 +296,14 @@ public class PrintRaw implements PrintProcessor {
             @Override
             public void printJobFailed(PrintJobEvent printJobEvent) {
                 log.error("{}", printJobEvent);
+                if(activity!=null) activity.fail();
                 finished.set(true);
             }
 
             @Override
             public void printJobCanceled(PrintJobEvent printJobEvent) {
                 log.warn("{}", printJobEvent);
+                if(activity!=null) activity.cancel();
                 finished.set(true);
             }
 
@@ -314,6 +320,7 @@ public class PrintRaw implements PrintProcessor {
         });
 
         log.trace("Sending print job to printer");
+        qz.ui.PrintActivity.submitting();
         printJob.print(doc, attributes);
 
         while(!finished.get()) {

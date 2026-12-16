@@ -49,3 +49,25 @@ Smart detects visible pixels using bounded low-resolution analysis, retains up t
 - PrintProfileOptionsTests: site parameters are preserved outside enabled groups; custom paper, all margins, DPI and rasterization use local values, in both inch/mm jobs.
 
 Use the existing CI (JDK 25, existing Ivy dependencies including PDFBox 3.0.9-SNAPSHOT) and test actual labels on the intended printer after a successful build. No release or master update is part of this change. Test specifically with mixed Shopee/Mercado Livre/Melhor Envio PDFs, cancelled jobs, different page ranges, multiple copies, and low-resolution/multi-monitor desktops. A successful software render is not proof of physical barcode readability or printer-driver fidelity.
+
+### QZ Tray Plus desktop interaction
+
+- Preview confirmation applies to the complete PDF job. **Print** is available
+  while a page is rendering or if the preview cannot render that page. Once
+  confirmed, the preview stops scheduling work and waits for any in-flight
+  PDF render to release the document before printing; it does not cancel the
+  SwingWorker Future prematurely. Preview is never a print submission itself.
+- **Others > Show print activity panel (all printers)** is an independent local
+  preference (on by default), saved with the dialog. It is not a printer
+  override and does not change when switching/resetting printer profiles.
+- A non-activating desktop panel shows authorized jobs, resource waiting,
+  processing, preparation, PDF scaling options, preview, and submission.
+  PDF file/page preparation counts reflect actual work; Smart Scaling content
+  analysis itself remains lazy. Other unmeasured work uses indeterminate
+  progress. The panel represents software submission, not physical output,
+  and hides if it would cover a modal dialog. No document contents, file paths,
+  URLs, or host addresses are displayed; headless mode does not create a panel.
+- The visible product title is **QZ Tray Plus**, with custom project attribution
+  and clickable website/social/source links in About. The upstream protocol
+  identity, certificate identities, app paths, executable and installed package
+  names remain QZ Tray-compatible.

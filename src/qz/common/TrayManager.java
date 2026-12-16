@@ -88,7 +88,7 @@ public class TrayManager {
      * Create a AutoHideJSystemTray with the specified name/text
      */
     public TrayManager() {
-        name = Constants.ABOUT_TITLE + " " + Constants.VERSION;
+        name = Constants.DISPLAY_TITLE + " " + Constants.VERSION;
 
         // Set strict certificate mode preference
         Certificate.setTrustBuiltIn(!getPref(TRAY_STRICTMODE));

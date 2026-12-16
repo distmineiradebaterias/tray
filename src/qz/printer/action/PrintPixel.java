@@ -151,6 +151,7 @@ public abstract class PrintPixel {
         CopiesSupported cSupport = (CopiesSupported)output.getPrintService()
                 .getSupportedAttributeValues(Copies.class, output.getPrintService().getSupportedDocFlavors()[0], attributes);
 
+        qz.ui.PrintActivity.submitting();
         if (cSupport != null && cSupport.contains(pxlOpts.getCopies())) {
             attributes.add(new Copies(pxlOpts.getCopies()));
             job.print(attributes);
