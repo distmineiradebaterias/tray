@@ -10,12 +10,16 @@ Each override checkbox controls a complete parameter/group. A cleared group resp
 |---|---|
 | Scaling | Override scaling: Fit, Actual size, Custom percentage (PDF), Smart Scaling (PDF); native-page preservation, tolerance, enlargement, safety margin, alignment and offsets |
 | Paper | Override paper size (local default, A4, Letter, 100 x 150 mm, custom dimensions), paper source (local tray name, blank = default), duplex |
-| Layout | Override all four margins together; override source bounds (full page or manual PDF region) |
+| Layout | Override all four margins together (local default, printer default / auto, or custom); override source bounds (full page or manual PDF region) |
 | Orientation | Override orientation and rotation independently |
 | Rendering | Override density (DPI) and rasterization independently |
 | Others | Preview before print (PDF) and diagnostics |
 
-The marker on each tab indicates at least one active group or local option. Local dimensions are in mm independently of the website units; local DPI is dots per inch. Fit and Actual size also apply to compatible non-PDF pixel jobs; Smart and Custom scaling and manual source regions are PDF-only. Preview does not affect HTML, image or RAW jobs. Local tray names and driver features must be supported by the selected printer. Overrides do not affect security prompts or website permissions.
+Small monochrome tab icons identify the categories; the marker on each tab indicates at least one active group or local option. Local dimensions are in mm independently of the website units; local DPI is dots per inch. Fit and Actual size also apply to compatible non-PDF pixel jobs; Smart and Custom scaling and manual source regions are PDF-only. Preview does not affect HTML, image or RAW jobs. Local tray names and driver features must be supported by the selected printer. Overrides do not affect security prompts or website permissions.
+
+### Automatic margins (upstream #1592)
+
+The upstream API now accepts `margins: "auto"` or `margins: true` to use the driver-reported imageable area. In Layout, **Override margins → Printer default (auto)** applies the same behavior even when the site requests another margin. Existing profiles using **Local default** or **Custom** retain the previous behavior. If paper size is explicitly changed, DMB carries forward the reported edge insets rather than using the old paper's full imageable rectangle; driver margins for the newly selected media can still differ physically.
 
 ### Migration
 

@@ -36,7 +36,7 @@ public final class PrintCompatibilityDialog extends JDialog {
     private final JSpinner paperWidth = spinner(100, 1, 1000, .5), paperHeight = spinner(150, 1, 1000, .5);
     private final JTextField tray = new JTextField(15);
     private final JComboBox<String> duplex = combo("Local default", "Single sided", "Long edge", "Short edge");
-    private final JComboBox<String> marginsMode = combo("Local default", "Custom");
+    private final JComboBox<String> marginsMode = combo("Local default", "Printer default (auto)", "Custom");
     private final JSpinner top = spinner(0,0,100,.5), bottom = spinner(0,0,100,.5), left = spinner(0,0,100,.5), right = spinner(0,0,100,.5);
     private final JComboBox<String> boundsMode = combo("Full page", "Manual region (PDF)");
     private final JSpinner cropX = spinner(0,0,1000,.5), cropY = spinner(0,0,1000,.5), cropW = spinner(105,1,1000,.5), cropH = spinner(150,1,1000,.5);
@@ -60,6 +60,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         this.prefs = prefs;
         synchronized (prefs) { draft.putAll(prefs); }
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         JPanel root = new JPanel(new BorderLayout(6, 6)); root.setBorder(new EmptyBorder(10,12,10,12));
         JPanel header = column();
         JLabel title = new JLabel("Print Compatibility — DMB");
@@ -88,7 +89,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         advancedScaling.add(field("Alignment",alignment));
         advancedScaling.add(pair("Horizontal offset (mm)",offsetX,"Vertical offset (mm)",offsetY));
         scale.add(advancedScaling);
-        addTab("Scaling",scaling);
+        addTab("Scaling",PrintTabIcon.SCALING,scaling);
 
         JPanel paper = column();
         JPanel size = group(paper,SIZE,"Override paper size");
@@ -97,7 +98,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         JPanel source = group(paper,PRINTER_TRAY,"Override paper source");
         source.add(field("Paper tray (empty = local default)",tray));
         group(paper,DUPLEX,"Override duplex").add(field("Print sides",duplex));
-        addTab("Paper",paper);
+        addTab("Paper",PrintTabIcon.PAPER,paper);
 
         JPanel layout = column();
         JPanel margins = group(layout,MARGINS,"Override margins");
@@ -109,24 +110,24 @@ public final class PrintCompatibilityDialog extends JDialog {
         manualBounds.add(pair("X (mm)",cropX,"Y (mm)",cropY));
         manualBounds.add(pair("Width (mm)",cropW,"Height (mm)",cropH));
         manualBounds.add(new JLabel("Manual cropping may discard content.")); bounds.add(manualBounds);
-        addTab("Layout",layout);
+        addTab("Layout",PrintTabIcon.LAYOUT,layout);
 
         JPanel orient = column();
         group(orient,ORIENTATION,"Override orientation").add(field("Orientation",orientation));
         group(orient,ROTATION,"Override rotation").add(field("Rotation (degrees)",rotation));
-        addTab("Orientation",orient);
+        addTab("Orientation",PrintTabIcon.ORIENTATION,orient);
 
         JPanel rendering = column();
         JPanel density = group(rendering,DENSITY,"Override print density (DPI)");
         density.add(field("Resolution",densityMode)); customDensity.add(field("DPI",dpi)); density.add(customDensity);
         group(rendering,RASTERIZE,"Override rasterization").add(field("Rendering mode",rasterize));
-        addTab("Rendering",rendering);
+        addTab("Rendering",PrintTabIcon.RENDERING,rendering);
 
         JPanel others = column(); others.add(preview);
         others.add(new JLabel("Confirm the PDF job before it is sent to the printer."));
         others.add(Box.createVerticalStrut(12)); others.add(diagnostics);
         others.add(new JLabel("Advanced > Diagnostic > View logs (live feed)."));
-        addTab("Others",others);
+        addTab("Others",PrintTabIcon.OTHERS,others);
         root.add(tabs, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new BorderLayout());
@@ -191,9 +192,9 @@ public final class PrintCompatibilityDialog extends JDialog {
         JPanel body=column(); body.setBorder(new EmptyBorder(3,4,0,0)); groupBodies.put(key,body); panel.add(body);
         parent.add(panel); parent.add(Box.createVerticalStrut(7)); return body;
     }
-    private void addTab(String label,JPanel contents) {
+    private void addTab(String label,Icon icon,JPanel contents) {
         contents.setBorder(new EmptyBorder(9,4,4,4));
-        JScrollPane scroll=new JScrollPane(contents); scroll.setBorder(null); scroll.getVerticalScrollBar().setUnitIncrement(16); tabs.addTab(label,scroll);
+        JScrollPane scroll=new JScrollPane(contents); scroll.setBorder(null); scroll.getVerticalScrollBar().setUnitIncrement(16); tabs.addTab(label,icon,scroll);
     }
     private static double value(JSpinner field) {
         if (field.isEnabled()) try { field.commitEdit(); } catch (java.text.ParseException e) { throw new IllegalArgumentException("Enter valid numeric values."); }

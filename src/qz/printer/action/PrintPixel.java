@@ -79,6 +79,7 @@ public abstract class PrintPixel {
 
         //apply sizing and margins
         Paper paper = page.getPaper();
+        double originalPaperWidth = paper.getWidth(), originalPaperHeight = paper.getHeight();
 
         float pageX = 0f;
         float pageY = 0f;
@@ -93,12 +94,26 @@ public abstract class PrintPixel {
             paper.setSize(pageW * CONVERT, pageH * CONVERT);
         }
 
-        //margins
+        // margins
         if (pxlOpts.getMargins() != null) {
-            pageX += pxlOpts.getMargins().left();
-            pageY += pxlOpts.getMargins().top();
-            pageW -= (pxlOpts.getMargins().right() + pxlOpts.getMargins().left());
-            pageH -= (pxlOpts.getMargins().bottom() + pxlOpts.getMargins().top());
+            if (pxlOpts.getMargins().isAuto()) {
+                // Upstream auto margins trust the driver-reported imageable area.
+                // If size was changed, carry forward the four edge insets; otherwise a
+                // default A4 imageable area could extend outside a custom 100 x 150 label.
+                double x = Math.max(0, paper.getImageableX());
+                double y = Math.max(0, paper.getImageableY());
+                double right = Math.max(0, originalPaperWidth - paper.getImageableX() - paper.getImageableWidth());
+                double bottom = Math.max(0, originalPaperHeight - paper.getImageableY() - paper.getImageableHeight());
+                pageX = (float)(x / CONVERT);
+                pageY = (float)(y / CONVERT);
+                pageW = (float)((paper.getWidth() - x - right) / CONVERT);
+                pageH = (float)((paper.getHeight() - y - bottom) / CONVERT);
+            } else {
+                pageX = (float)(pageX + pxlOpts.getMargins().left());
+                pageY = (float)(pageY + pxlOpts.getMargins().top());
+                pageW = (float)(pageW - (pxlOpts.getMargins().right() + pxlOpts.getMargins().left()));
+                pageH = (float)(pageH - (pxlOpts.getMargins().bottom() + pxlOpts.getMargins().top()));
+            }
         }
 
         log.trace("Drawable area: {},{}:{},{}", pageX, pageY, pageW, pageH);
