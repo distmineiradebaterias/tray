@@ -33,8 +33,7 @@ import qz.utils.PrintingUtilities;
 import qz.utils.SystemUtilities;
 
 import javax.print.attribute.PrintRequestAttributeSet;
-import javax.print.attribute.standard.Media;
-import javax.print.attribute.standard.MediaPrintableArea;
+import javax.print.attribute.standard.*;
 import java.awt.*;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
@@ -233,7 +232,13 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         PrintOptions.Pixel pxlOpts = options.getPixelOptions();
         Scaling scale = (pxlOpts.isScaleContent()? Scaling.SCALE_TO_FIT:Scaling.ACTUAL_SIZE);
 
-        PrintRequestAttributeSet attributes = applyDefaultSettings(pxlOpts, job.getPageFormat(null), (Media[])output.getPrintService().getSupportedAttributeValues(Media.class, null, null));
+        PageFormat initialPage = job.getPageFormat(null);
+        Media[] supportedMedia = output.getSupportedMedia();
+        boolean wantsDialog = pxlOpts.getShowDialog() != null && !GraphicsEnvironment.isHeadless();
+        if (wantsDialog) initialPage.setOrientation(PageFormat.PORTRAIT);
+        PrintRequestAttributeSet attributes = wantsDialog ?
+                super.applyDefaultSettings(pxlOpts, initialPage, supportedMedia) :
+                applyDefaultSettings(pxlOpts, initialPage, supportedMedia);
         if (pxlOpts.getSize() != null && pxlOpts.getSize().isInherited()) {
             // A job-wide printable area would override the paper and margins assigned to each PDF page
             attributes.remove(MediaPrintableArea.class);
@@ -243,6 +248,20 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
         if (SystemUtilities.isMac() && Constants.JAVA_VERSION.compareWithBuildsTo(Version.valueOf("1.8.0+202")) < 0) {
             log.warn("MacOS and Java < 1.8.0u202 cannot use attributes with PDF prints, disabling");
             attributes.clear();
+        }
+        if (wantsDialog && !printables.isEmpty()) {
+            // Inform the driver of the page count before the real PDF pages are prepared.
+            java.awt.print.Book placeholder = new java.awt.print.Book();
+            PageFormat offeredPage = (PageFormat)initialPage.clone();
+            if (pxlOpts.getOrientation() != null) offeredPage.setOrientation(pxlOpts.getOrientation().getAsOrientFormat());
+            placeholder.append((g, p, i) -> Printable.NO_SUCH_PAGE, offeredPage, printables.size());
+            job.setPageable(placeholder);
+        }
+        boolean prompted = showPrintDialog(pxlOpts, job, output, attributes);
+        PageRanges selectedPages = prompted ? (PageRanges)attributes.get(PageRanges.class) : null;
+        if (prompted) {
+            attributes.remove(PageRanges.class); // ranges are applied to the prepared bundle itself, including preview/spools
+            if (pxlOpts.getSize() != null && pxlOpts.getSize().isInherited()) attributes.remove(MediaPrintableArea.class);
         }
 
         RenderingHints hints = new RenderingHints(buildRenderingHints(pxlOpts.getDithering(), pxlOpts.getInterpolation()));
@@ -267,11 +286,25 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
 
         for(PDDocument doc : printables) {
             PrintActivity.progress(layoutStage,"Preparing page "+(ordinal+1)+" of "+printables.size(),ordinal,printables.size());
-            PageFormat page = job.getPageFormat(null);
+            if (selectedPages != null && !selectedPages.contains(ordinal + 1)) {
+                ordinal++;
+                continue;
+            }
+            PageFormat page = job.getPageFormat(prompted ? attributes : null);
+            int acceptedOrientation = pxlOpts.getOrientation() == null ? page.getOrientation() : pxlOpts.getOrientation().getAsOrientFormat();
+            if (prompted) page.setOrientation(PageFormat.PORTRAIT);
             if (pxlOpts.getSize() != null && pxlOpts.getSize().isInherited()) {
                 applyInheritedSize(page, doc.getPage(0));
             }
-            applyDefaultSettings(pxlOpts, page, output.getSupportedMedia());
+            PrintRequestAttributeSet geometry = prompted ?
+                    super.applyDefaultSettings(pxlOpts, page, output.getSupportedMedia()) :
+                    applyDefaultSettings(pxlOpts, page, output.getSupportedMedia());
+            if (prompted) {
+                page.setOrientation(acceptedOrientation);
+                if (pxlOpts.getSize() == null || !pxlOpts.getSize().isInherited()) {
+                    if (geometry.get(MediaPrintableArea.class) instanceof MediaPrintableArea area) attributes.add(area);
+                }
+            }
 
             //trick pdfbox into an alternate doc size if specified
             if (docWidth > 0 || docHeight > 0) {
@@ -300,7 +333,7 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
                         log.info("Adjusting orientation to print landscape PDF source");
                         page.setOrientation(PrintOptions.Orientation.LANDSCAPE.getAsOrientFormat());
                     }
-                } else if (pxlOpts.getOrientation() != PrintOptions.Orientation.PORTRAIT) {
+                } else if (!prompted && pxlOpts.getOrientation() != PrintOptions.Orientation.PORTRAIT) {
                     //flip imageable area dimensions when in landscape
                     Paper repap = page.getPaper();
                     repap.setImageableArea(repap.getImageableX(), repap.getImageableY(), repap.getImageableHeight(), repap.getImageableWidth());
@@ -340,6 +373,11 @@ public class PrintPDF extends PrintPixel implements PrintProcessor {
             }
             bundle.append(printable, page, doc.getNumberOfPages());
         }
+
+        if (prompted && bundle.getNumberOfPages() == 0) {
+            throw new java.awt.print.PrinterAbortException("No PDF pages selected");
+        }
+        if (activity != null) activity.pages(bundle.getNumberOfPages());
 
         // One preview for the complete prepared PDF job, before any spooling or copies.
         if (options.isPreviewBeforePrint()) {

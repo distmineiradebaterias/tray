@@ -43,6 +43,66 @@ public class PrintProfileOptionsTests {
         Assert.assertEquals(pixel.getSize().getWidth(),100.0,.001);
     }
 
+    @Test public void dialogOverrideIsOptInAndPersistsPerPrinter() throws Exception {
+        PrintOutput output = new PrintOutput(null);
+        Properties local = new Properties();
+        local.setProperty("dialogMode", "Common dialog");
+        PrintProfile profile = new PrintProfile(PdfCompatibility.DEFAULT, EnumSet.of(SHOW_DIALOG), local, true);
+        Properties prefs = new Properties();
+        profile.write(prefs, "XP-420B-DMB");
+        PrintProfile loaded = PrintProfile.read(prefs, "XP-420B-DMB");
+        Assert.assertTrue(loaded.preview());
+        Assert.assertTrue(loaded.enabled(SHOW_DIALOG));
+        Assert.assertFalse(PrintProfile.read(prefs, "Other printer").enabled(SHOW_DIALOG));
+
+        JSONObject site = new JSONObject().put("showDialog", false);
+        PrintOptions.Pixel pixel = new PrintOptions(site, output, PrintingUtilities.Format.PDF, loaded.overrides(), loaded).getPixelOptions();
+        Assert.assertEquals(pixel.getShowDialog(), javax.print.attribute.standard.DialogTypeSelection.COMMON);
+        local.setProperty("dialogMode", "Disabled");
+        PrintProfile disabled = new PrintProfile(PdfCompatibility.DEFAULT, EnumSet.of(SHOW_DIALOG), local, false);
+        site.put("showDialog", "native");
+        pixel = new PrintOptions(site, output, PrintingUtilities.Format.PDF, disabled.overrides(), disabled).getPixelOptions();
+        Assert.assertNull(pixel.getShowDialog());
+        pixel = new PrintOptions(site, output, PrintingUtilities.Format.PDF, EnumSet.noneOf(qz.common.CompatibilityPreference.class)).getPixelOptions();
+        Assert.assertEquals(pixel.getShowDialog(), javax.print.attribute.standard.DialogTypeSelection.NATIVE);
+        pixel = new PrintOptions(site, output, PrintingUtilities.Format.COMMAND, loaded.overrides(), loaded).getPixelOptions();
+        Assert.assertNull(pixel.getShowDialog());
+    }
+
+    @Test public void dialogChangesWinWithoutReplacingUnchangedCustomPaperAndDpi() throws Exception {
+        Properties local = new Properties();
+        local.setProperty("paperMode", "100 x 150 mm");
+        local.setProperty("densityMode", "Custom");
+        local.setProperty("dpi", "203");
+        local.setProperty("marginsMode", "Custom");
+        local.setProperty("marginLeft", "2");
+        PrintProfile profile = new PrintProfile(PdfCompatibility.DEFAULT, EnumSet.of(SIZE,DENSITY,MARGINS), local, false);
+        JSONObject site = new JSONObject().put("units", "mm").put("copies", 2);
+        PrintOptions.Pixel pixel = new PrintOptions(site, new PrintOutput(null), PrintingUtilities.Format.PDF, profile.overrides(), profile).getPixelOptions();
+
+        javax.print.attribute.HashPrintRequestAttributeSet before = new javax.print.attribute.HashPrintRequestAttributeSet();
+        before.add(javax.print.attribute.standard.MediaSizeName.ISO_A6);
+        before.add(new javax.print.attribute.standard.Copies(2));
+        before.add(new javax.print.attribute.standard.PrinterResolution(203, 203, javax.print.attribute.standard.PrinterResolution.DPI));
+        javax.print.attribute.HashPrintRequestAttributeSet after = new javax.print.attribute.HashPrintRequestAttributeSet(before);
+        after.add(new javax.print.attribute.standard.Copies(3));
+        pixel.syncDialog(before, after, false);
+        Assert.assertEquals(pixel.getCopies(), 3);
+        Assert.assertEquals(pixel.getSize().getHeight(), 150.0, .001);
+        Assert.assertEquals(pixel.getMargins().left(), 2.0, .001);
+        Assert.assertEquals(pixel.getLocalDpi(), 203);
+
+        after.add(javax.print.attribute.standard.MediaSizeName.ISO_A4);
+        after.add(new javax.print.attribute.standard.PrinterResolution(300, 300, javax.print.attribute.standard.PrinterResolution.DPI));
+        after.add(new javax.print.attribute.standard.MediaPrintableArea(5, 6, 200, 280, javax.print.attribute.standard.MediaPrintableArea.MM));
+        pixel.syncDialog(before, after, false);
+        Assert.assertEquals(pixel.getSize().getWidth(), 210.0, .01);
+        Assert.assertEquals(pixel.getLocalDpi(), 300);
+        Assert.assertEquals(pixel.getDensity() * pixel.getUnits().as1Inch(), 300.0, .001);
+        Assert.assertEquals(pixel.getMargins().left(), 5.0, .01);
+        Assert.assertEquals(pixel.getMargins().right(), 5.0, .01);
+    }
+
     @Test public void automaticMarginsRespectSiteAndLocalGroupPrecedence() throws Exception {
         PrintOutput output = new PrintOutput(null);
         JSONObject site=new JSONObject().put("units","mm").put("fallbackDensity",600);

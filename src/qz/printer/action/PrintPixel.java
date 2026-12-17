@@ -5,13 +5,16 @@ import org.apache.commons.lang3.ArrayUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codehaus.jettison.json.JSONObject;
+import qz.App;
 import qz.printer.PrintOptions;
+import qz.ui.PrintActivity;
 import qz.printer.PrintOutput;
 import qz.utils.PrintingUtilities;
 import qz.utils.SystemUtilities;
 
 import javax.print.attribute.HashPrintRequestAttributeSet;
 import javax.print.attribute.PrintRequestAttributeSet;
+import javax.print.attribute.Size2DSyntax;
 import javax.print.attribute.standard.*;
 import java.awt.*;
 import java.awt.image.BufferedImage;
@@ -19,6 +22,7 @@ import java.awt.image.ColorModel;
 import java.awt.image.IndexColorModel;
 import java.awt.print.PageFormat;
 import java.awt.print.Paper;
+import java.awt.print.PrinterAbortException;
 import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
 import java.io.IOException;
@@ -156,10 +160,137 @@ public abstract class PrintPixel {
             attributes.add(new Copies(pxlOpts.getCopies()));
             job.print(attributes);
         } else {
+            // The dialog may already have set Copies(n); do not multiply copies in the manual loop.
+            attributes.remove(Copies.class);
+            job.setCopies(1);
             for(int i = 0; i < pxlOpts.getCopies(); i++) {
                 job.print(attributes);
             }
         }
+    }
+
+    /**
+     * Conditionally raises the OS print dialog
+     */
+    protected boolean showPrintDialog(PrintOptions.Pixel pxlOpts, Object printerJob, PrintOutput output, PrintRequestAttributeSet attributes) throws PrinterException {
+        if (pxlOpts.getShowDialog() == null) return false;
+        if (App.isHeadless() || GraphicsEnvironment.isHeadless()) {
+            log.warn("Print dialog cannot be shown in headless environment, ignoring");
+            return false;
+        }
+
+        DialogTypeSelection dialogType = pxlOpts.getShowDialog();
+        if (SystemUtilities.isMac()) {
+            // Upstream #1593: native dialog may select the wrong printer on macOS.
+            dialogType = DialogTypeSelection.COMMON;
+        }
+
+        PrintActivity.update(PrintActivity.Stage.DRIVER_DIALOG, "Confirm printer settings");
+        boolean result = switch (printerJob) {
+            case PrinterJob awt -> {
+                awt.setPrintService(output.getJavaxPrintService());
+                String originalPrinter = awt.getPrintService().getName();
+                PrintRequestAttributeSet offered = new HashPrintRequestAttributeSet(attributes);
+                offered.add(new Copies(pxlOpts.getCopies()));
+                offered.add(dialogType);
+
+                // The dialog needs a named media even where the normalized job has
+                // exact custom dimensions. Prefer supported media; do not commit a
+                // synthetic approximation unless the operator changes the selection.
+                if (offered.get(Media.class) == null) {
+                    PrintOptions.Size size = pxlOpts.getSize();
+                    double width, height;
+                    if (size != null && !size.isInherited() && size.getWidth() > 0 && size.getHeight() > 0) {
+                        width = size.getWidth() * pxlOpts.getUnits().toInches();
+                        height = size.getHeight() * pxlOpts.getUnits().toInches();
+                    } else {
+                        PageFormat pf = awt.defaultPage();
+                        width = pf.getPaper().getWidth() / 72.0;
+                        height = pf.getPaper().getHeight() / 72.0;
+                    }
+                    MediaSizeName matched = closestMedia(output.getSupportedMedia(), width, height);
+                    if (matched != null) offered.add(matched);
+                }
+                // Do not pass an impossible area for an approximate media.
+                if (offered.get(Media.class) instanceof MediaSizeName name &&
+                        offered.get(MediaPrintableArea.class) instanceof MediaPrintableArea area) {
+                    MediaSize media = MediaSize.getMediaSizeForName(name);
+                    if (media != null && (area.getX(Size2DSyntax.INCH) + area.getWidth(Size2DSyntax.INCH) > media.getX(Size2DSyntax.INCH) + 0.01 ||
+                            area.getY(Size2DSyntax.INCH) + area.getHeight(Size2DSyntax.INCH) > media.getY(Size2DSyntax.INCH) + 0.01)) {
+                        offered.remove(MediaPrintableArea.class);
+                    }
+                }
+                PrintRequestAttributeSet before = new HashPrintRequestAttributeSet(offered);
+                if (!awt.printDialog(offered)) yield false;
+                if (awt.getPrintService() == null) throw new PrinterException("No printer selected");
+                boolean printerChanged = !originalPrinter.equals(awt.getPrintService().getName());
+                if (!output.setPrintService(awt.getPrintService())) {
+                    throw new PrinterException("Selected printer is no longer available");
+                }
+                pxlOpts.syncDialog(before, offered, printerChanged);
+
+                // Keep accepted non-layout settings. Restore the original normalized
+                // media and printable area when the displayed choices did not change.
+                if (!printerChanged && Objects.equals(before.get(Media.class), offered.get(Media.class))) {
+                    preserveAttribute(attributes, offered, Media.class);
+                    if (Objects.equals(before.get(MediaPrintableArea.class), offered.get(MediaPrintableArea.class))) {
+                        preserveAttribute(attributes, offered, MediaPrintableArea.class);
+                    }
+                }
+                offered.remove(DialogTypeSelection.class);
+                attributes.clear();
+                attributes.addAll(offered);
+                yield true;
+            }
+            case javafx.print.PrinterJob jfx -> {
+                // PrintHTML has already configured the normalized layout. Do not
+                // reset it to the driver's default before displaying the dialog.
+                PrintHTML.getAttributes(jfx).add(dialogType);
+                if (!jfx.showPrintDialog(null)) yield false;
+                if (!output.setPrintService(jfx.getPrinter())) {
+                    throw new PrinterException("Selected printer is no longer available");
+                }
+                pxlOpts.sync(jfx.getJobSettings());
+                yield true;
+            }
+            default -> throw new PrinterException("Unsupported print dialog");
+        };
+        if (!result) throw new PrinterAbortException("Printing cancelled in print dialog");
+        PrintActivity.Job activity = PrintActivity.current();
+        if (activity != null) activity.target(output);
+        PrintActivity.update(PrintActivity.Stage.PREPARING, "Preparing accepted printer settings");
+        return true;
+    }
+
+    private static void preserveAttribute(PrintRequestAttributeSet original, PrintRequestAttributeSet accepted, Class<?> type) {
+        accepted.remove(type);
+        if (original.get(type) instanceof javax.print.attribute.PrintRequestAttribute attribute) accepted.add(attribute);
+    }
+
+    static MediaSizeName closestMedia(Media[] supported, double width, double height) {
+        MediaSizeName best = null;
+        double score = Double.POSITIVE_INFINITY;
+        if (supported != null) for (Media media : supported) {
+            if (media instanceof MediaSizeName name) {
+                MediaSize size = MediaSize.getMediaSizeForName(name);
+                if (size == null) continue;
+                double x = size.getX(Size2DSyntax.INCH), y = size.getY(Size2DSyntax.INCH);
+                double distance = Math.min(Math.hypot(x - width, y - height), Math.hypot(y - width, x - height));
+                if (distance < score) { score = distance; best = name; }
+            }
+        }
+        return best;
+    }
+
+    /** Recompute layout using the accepted options, without resolving the local profile again. */
+    protected PageFormat acceptedPage(PrintOptions.Pixel options, PrinterJob job, PrintOutput output, PrintRequestAttributeSet attributes) {
+        PageFormat page = job.getPageFormat(attributes);
+        int orientation = options.getOrientation() == null ? page.getOrientation() : options.getOrientation().getAsOrientFormat();
+        page.setOrientation(PageFormat.PORTRAIT);
+        PrintRequestAttributeSet geometry = applyDefaultSettings(options, page, output.getSupportedMedia());
+        page.setOrientation(orientation);
+        if (geometry.get(MediaPrintableArea.class) instanceof MediaPrintableArea area) attributes.add(area);
+        return page;
     }
 
     /**
@@ -209,6 +340,7 @@ public abstract class PrintPixel {
     }
 
     protected Media findMediaTray(Media[] supportedMedia, String traySelection) {
+        if (supportedMedia == null) return null;
         HashMap<String,Media> mediaTrays = new HashMap<>();
         for(Media m : supportedMedia) {
             if (m instanceof MediaTray) {
