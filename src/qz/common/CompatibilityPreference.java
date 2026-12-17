@@ -16,6 +16,7 @@ public enum CompatibilityPreference {
     RASTERIZE("print.rasterize", "Ignore rasterization setting (rasterize)", false),
     DUPLEX("print.duplex", "Ignore duplex setting (duplex)", false),
     PRINTER_TRAY("print.printerTray", "Ignore printer tray (printerTray)", false),
+    SHOW_DIALOG("print.showDialog", "Override print dialog (showDialog)", false),
     LINUX_NATIVE_TRAY("linux.nativeTray", "Use native Linux system tray (restart required)", true);
 
     private final String key, label;

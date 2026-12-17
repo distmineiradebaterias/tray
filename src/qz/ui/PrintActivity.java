@@ -23,6 +23,7 @@ public final class PrintActivity {
         LOADING("Processing documents"),
         PREPARING("Preparing print job"),
         SCALING("Applying scaling options"),
+        DRIVER_DIALOG("Awaiting print dialog"),
         PREVIEW_QUEUED("Waiting to open print preview"),
         PREVIEW_OPENING("Opening print preview"),
         PREVIEW_WAITING("Awaiting confirmation"),

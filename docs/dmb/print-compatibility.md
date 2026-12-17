@@ -13,13 +13,21 @@ Each override checkbox controls a complete parameter/group. A cleared group resp
 | Layout | Override all four margins together (local default, printer default / auto, or custom); override source bounds (full page or manual PDF region) |
 | Orientation | Override orientation and rotation independently |
 | Rendering | Override density (DPI) and rasterization independently |
-| Others | Preview before print (PDF) and diagnostics |
+| Others | Override print dialog (Native, Common, Disabled), Preview before print (PDF), print activity and diagnostics |
 
 Small monochrome tab icons identify the categories; the marker on each tab indicates at least one active group or local option. Local dimensions are in mm independently of the website units; local DPI is dots per inch. Fit and Actual size also apply to compatible non-PDF pixel jobs; Smart and Custom scaling and manual source regions are PDF-only. Preview does not affect HTML, image or RAW jobs. Local tray names and driver features must be supported by the selected printer. Overrides do not affect security prompts or website permissions.
 
 ### Automatic margins (upstream #1592)
 
 The upstream API now accepts `margins: "auto"` or `margins: true` to use the driver-reported imageable area. In Layout, **Override margins → Printer default (auto)** applies the same behavior even when the site requests another margin. Existing profiles using **Local default** or **Custom** retain the previous behavior. If paper size is explicitly changed, DMB carries forward the reported edge insets rather than using the old paper's full imageable rectangle; driver margins for the newly selected media can still differ physically.
+
+### Platform print dialog (upstream `showDialog`)
+
+Without the override, the site may request the platform print dialog with `showDialog: true`, `"native"`, or `"common"`; the default is disabled. In **Others → Override print dialog**, select Native dialog, Common dialog, or Disabled for the selected printer profile. The override is off by default and is inherited alongside other printer settings. macOS uses the Common dialog due to upstream printer selection issue #1593. This setting applies to pixel print jobs (PDF, image, HTML), not RAW or headless printing.
+
+The selected local profile normalizes the site options once. The platform dialog then offers the prepared settings to the operator. Accepted changes take priority without reapplying the local profile, even when switching printers. PDF layout/scaling is prepared using the accepted paper, orientation and margins; the PDF preview opens afterwards (if enabled), showing the selected page range. Cancel in either dialog aborts the job. The activity panel reports when the print dialog is awaiting confirmation.
+
+The platform and printer driver determine which settings the dialog exposes; named media may be approximations for custom dimensions, and driver-reported printable areas may differ from physical output. An unchanged named-media choice preserves the normalized custom size. Test with the actual printer and driver.
 
 ### Migration
 

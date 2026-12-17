@@ -29,6 +29,7 @@ public final class PrintCompatibilityDialog extends JDialog {
     private final JCheckBox enlarge = new JCheckBox("Allow content enlargement");
     private final JCheckBox diagnostics = new JCheckBox("Log per-page geometry and decisions (no document content)");
     private final JCheckBox activity = new JCheckBox("Show print activity panel (all printers)");
+    private final JComboBox<String> dialogMode = combo("Native dialog", "Common dialog", "Disabled");
     private final JCheckBox preview = new JCheckBox("Preview before print (PDF)");
     private final JSpinner percent = spinner(100, 10, 200, 1), tolerance = spinner(3, 0, 10, .5), safety = spinner(1.5, 0, 20, .5);
     private final JSpinner offsetX = spinner(0, -50, 50, .5), offsetY = spinner(0, -50, 50, .5);
@@ -124,7 +125,11 @@ public final class PrintCompatibilityDialog extends JDialog {
         group(rendering,RASTERIZE,"Override rasterization").add(field("Rendering mode",rasterize));
         addTab("Rendering",PrintTabIcon.RENDERING,rendering);
 
-        JPanel others = column(); others.add(preview);
+        JPanel others = column();
+        JPanel printDialog = group(others,SHOW_DIALOG,"Override print dialog");
+        printDialog.add(field("Dialog mode",dialogMode));
+        printDialog.add(new JLabel("When enabled, the dialog opens before the PDF preview."));
+        others.add(preview);
         others.add(new JLabel("Confirm the PDF job before it is sent to the printer."));
         others.add(Box.createVerticalStrut(12)); others.add(activity);
         activity.setSelected(PrintActivity.enabled(draft));
@@ -242,7 +247,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         setEnabledTree(customDensity,active(DENSITY)&&customDensity.isVisible());
         preview.setEnabled(editable); diagnostics.setEnabled(editable);
         String[] names={"Scaling","Paper","Layout","Orientation","Rendering","Others"};
-        CompatibilityPreference[][] groups={{SCALE_CONTENT},{SIZE,PRINTER_TRAY,DUPLEX},{MARGINS,BOUNDS},{ORIENTATION,ROTATION},{DENSITY,RASTERIZE},{}};
+        CompatibilityPreference[][] groups={{SCALE_CONTENT},{SIZE,PRINTER_TRAY,DUPLEX},{MARGINS,BOUNDS},{ORIENTATION,ROTATION},{DENSITY,RASTERIZE},{SHOW_DIALOG}};
         for(int i=0;i<names.length;i++){
             boolean enabled=i==5?(preview.isSelected()||diagnostics.isSelected()):false;
             for(CompatibilityPreference key:groups[i]) enabled|=overrides.get(key).isSelected();
@@ -268,6 +273,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         choose(boundsMode,profile.value("boundsMode","Full page")); cropX.setValue(profile.number("boundsX",p.cropX(),0,1000)); cropY.setValue(profile.number("boundsY",p.cropY(),0,1000)); cropW.setValue(profile.number("boundsWidth",p.cropWidth(),1,1000)); cropH.setValue(profile.number("boundsHeight",p.cropHeight(),1,1000));
         choose(orientation,profile.value("orientation","Local default")); choose(rotation,profile.value("rotation","0"));
         choose(densityMode,profile.value("densityMode","Local default")); dpi.setValue(profile.number("dpi",203,1,2400)); choose(rasterize,profile.value("rasterize","Local default"));
+        choose(dialogMode,profile.value("dialogMode","Native dialog"));
         preview.setSelected(profile.preview()); diagnostics.setSelected(p.diagnostics()); loading=before;
     }
     private PrintProfile readControls() {
@@ -279,6 +285,7 @@ public final class PrintCompatibilityDialog extends JDialog {
         values.setProperty("marginsMode",selected(marginsMode)); values.setProperty("marginTop",Double.toString(value(top))); values.setProperty("marginBottom",Double.toString(value(bottom))); values.setProperty("marginLeft",Double.toString(value(left))); values.setProperty("marginRight",Double.toString(value(right)));
         values.setProperty("boundsMode",selected(boundsMode)); values.setProperty("boundsX",Double.toString(value(cropX))); values.setProperty("boundsY",Double.toString(value(cropY))); values.setProperty("boundsWidth",Double.toString(value(cropW))); values.setProperty("boundsHeight",Double.toString(value(cropH)));
         values.setProperty("orientation",selected(orientation)); values.setProperty("rotation",selected(rotation)); values.setProperty("densityMode",selected(densityMode)); values.setProperty("dpi",Double.toString(value(dpi))); values.setProperty("rasterize",selected(rasterize));
+        values.setProperty("dialogMode",selected(dialogMode));
         boolean crop=flags.contains(BOUNDS)&&"Manual region (PDF)".equals(selected(boundsMode));
         PdfCompatibility pdf=new PdfCompatibility((PdfCompatibility.Mode)mode.getSelectedItem(),value(percent),preserve.isSelected(),enlarge.isSelected(),
                 value(tolerance),value(safety),(PdfCompatibility.Alignment)alignment.getSelectedItem(),value(offsetX),value(offsetY),crop,value(cropX),value(cropY),value(cropW),value(cropH),diagnostics.isSelected());
