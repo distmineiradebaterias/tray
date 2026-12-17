@@ -1,0 +1,107 @@
+name: Import upstream QZ Tray wiki
+
+on:
+  push:
+    branches: [dmb/wiki-import-2026-12]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dmb-wiki-import
+  cancel-in-progress: false
+
+jobs:
+  import-wiki:
+    if: github.repository == 'distmineiradebaterias/tray'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Clone original and initialized DMB wiki
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-tags https://github.com/qzind/tray.wiki.git upstream-wiki
+          gh auth setup-git --hostname github.com
+          git clone --no-tags https://github.com/distmineiradebaterias/tray.wiki.git dmb-wiki
+          cd dmb-wiki
+          git log -1 --oneline
+          git ls-tree -r --name-only HEAD
+          test "$(git ls-tree -r --name-only HEAD | wc -l)" -eq 1
+          test -f Home.md
+          grep -Fq 'Documentation for the independent DMB custom distribution of QZ Tray.' Home.md
+          git remote add upstream ../upstream-wiki
+          git fetch --no-tags upstream HEAD
+          git rev-parse FETCH_HEAD > ../upstream-sha.txt
+          git config user.name 'DMB documentation'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge -s ours --no-commit --allow-unrelated-histories FETCH_HEAD
+          git read-tree --reset -u FETCH_HEAD
+      - name: Localize internal wiki links and attribute upstream content
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dmb-wiki
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          source = 'https://github.com/qzind/tray/wiki'
+          destination = 'https://github.com/distmineiradebaterias/tray/wiki'
+          extensions = {'.md', '.markdown', '.mediawiki', '.rest', '.rst', '.adoc', '.asciidoc', '.textile', '.creole', '.org', '.rdoc', '.pod'}
+          tracked = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          pages = []
+          changed = []
+          for name in tracked:
+              if not name:
+                  continue
+              path = Path(name)
+              if path.suffix.lower() not in extensions:
+                  continue
+              if '/' not in name and not path.stem.startswith('_'):
+                  pages.append(name)
+              try:
+                  data = path.read_text(encoding='utf-8')
+              except UnicodeDecodeError:
+                  continue
+              localized = (data.replace(source, destination)
+                              .replace('/qzind/tray/wiki/', '/distmineiradebaterias/tray/wiki/')
+                              .replace('https://raw.githubusercontent.com/wiki/qzind/tray/', 'https://raw.githubusercontent.com/wiki/distmineiradebaterias/tray/'))
+              if localized != data:
+                  path.write_text(localized, encoding='utf-8')
+                  changed.append(name)
+          assert len(pages) >= 50, f'Unexpectedly small upstream wiki: {len(pages)} pages'
+          for expected in ('Getting-Started', 'Compiling', 'Install-Dependencies'):
+              assert any(Path(page).stem.casefold() == expected.casefold() for page in pages), expected
+          home = next(p for p in Path('.').iterdir() if p.is_file() and p.stem.casefold() == 'home' and p.suffix.lower() in extensions)
+          assert home.suffix.lower() in {'.md', '.markdown'}, 'Unexpected Home markup format'
+          credit = ('> **QZ Tray Plus — DMB Custom:** This wiki mirrors the original '
+                    '[QZ Tray documentation](https://github.com/qzind/tray/wiki) and preserves the upstream authorship. '
+                    'The DMB distribution is independent; upstream licensing, certificate and commercial support information refers to QZ Industries, not DMB. '
+                    'For our custom features, see [Print Compatibility](https://github.com/distmineiradebaterias/tray/blob/master/docs/dmb/print-compatibility.md). '
+                    'Download the DMB installers from [our releases](https://github.com/distmineiradebaterias/tray/releases).\n\n')
+          home.write_text(credit + home.read_text(encoding='utf-8'), encoding='utf-8')
+          footer = next((p for p in Path('.').iterdir() if p.is_file() and p.stem.casefold() == '_footer'), Path('_Footer.md'))
+          assert footer.suffix.lower() in {'.md', '.markdown'}, 'Unexpected footer markup format'
+          previous = footer.read_text(encoding='utf-8') if footer.exists() else ''
+          footer.write_text(previous.rstrip() + '\n\n---\nOriginal documentation: [QZ Industries / qzind/tray Wiki](https://github.com/qzind/tray/wiki). DMB is an independent custom distribution; upstream commercial and licensing terms remain those of QZ Industries. [DMB releases](https://github.com/distmineiradebaterias/tray/releases).\n', encoding='utf-8')
+          print(f'Importing {len(pages)} wiki pages, localized links in {len(changed)} files')
+          print('Pages:\n' + '\n'.join(sorted(pages)))
+          PY
+          git add -A
+          git commit -m "Import upstream QZ Tray wiki with full attribution and local links" -m "Source wiki commit: $(cat ../upstream-sha.txt)"
+          git log -1 --format='Commit: %H%nParents: %P'
+          git diff --stat HEAD^1 HEAD
+      - name: Publish wiki without overwriting history
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dmb-wiki
+          branch="$(git symbolic-ref --short HEAD)"
+          git push origin "HEAD:refs/heads/$branch"
+          local_sha="$(git rev-parse HEAD)"
+          remote_sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          test "$local_sha" = "$remote_sha"
+          echo "Verified DMB wiki revision: $local_sha"
