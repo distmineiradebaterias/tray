@@ -1,195 +1,54 @@
-name: build
+name: Publish DMB 2.3.1 revision 2 from verified Build 44
 
 on:
   push:
-  workflow_dispatch:
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+    branches: [dmb/release-2.3.1-2]
 
 permissions:
-  contents: read
+  actions: read
+  contents: write
+
+concurrency:
+  group: dmb-release-2.3.1-2
+  cancel-in-progress: false
 
 jobs:
-  ubuntu:
-    runs-on: [ubuntu-24.04]
-    strategy:
-      fail-fast: false
-      # Reduce cold-cache Maven bursts; the last architecture can reuse a sibling's cache.
-      max-parallel: 2
-      matrix:
-        java: [25]
-        arch: [x86_64, aarch64, riscv64]
+  publish:
+    if: github.repository == 'distmineiradebaterias/tray'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: '49954759723'
+      SOURCE_SHA: f1d63c95bff19f4aa69f82c7211057364315f232
+      RELEASE_TAG: dmb-2.3.1-2
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: 'liberica'
-      - name: Restore Ivy dependency cache
-        id: ivy-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.ivy2/cache
-          key: ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-${{ matrix.arch }}
-          restore-keys: |
-            ivy-linux-v1-${{ matrix.java }}-${{ hashFiles('ant/dependencies.properties', 'ant/ivy.xml', 'ant/deps/ivy-ant.xml', 'ant/ivy-settings.xml') }}-
-            ivy-linux-v1-${{ matrix.java }}-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y makeself printer-driver-cups-pdf
-      - name: Diagnose Maven access from Linux runner
-        shell: bash
-        run: |
-          java -version
-          ant -version
-          for base in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
-            url="$base/org/testng/testng/7.12.0/testng-7.12.0.pom"
-            echo "curl probe: $url"
-            curl --silent --show-error --location --connect-timeout 10 --max-time 25 --output /dev/null --write-out 'HTTP %{http_code}, remote %{remote_ip}, TLS verify %{ssl_verify_result}\n' "$url" || true
-          done
-          cat > /tmp/DmbMavenProbe.java <<'JAVA'
-          import java.net.URI;
-          import javax.net.ssl.HttpsURLConnection;
-          class DmbMavenProbe {
-              public static void main(String[] args) {
-                  for (String base : args) {
-                      HttpsURLConnection connection = null;
-                      try {
-                          var url = URI.create(base + "/org/testng/testng/7.12.0/testng-7.12.0.pom").toURL();
-                          connection = (HttpsURLConnection) url.openConnection();
-                          connection.setConnectTimeout(10000);
-                          connection.setReadTimeout(15000);
-                          System.out.println("Java HTTPS " + url + ": HTTP " + connection.getResponseCode());
-                      } catch (Exception ex) {
-                          System.out.println("Java HTTPS " + base + ": " + ex.getClass().getName() + ": " + ex.getMessage());
-                      } finally {
-                          if (connection != null) connection.disconnect();
-                      }
-                  }
-              }
-          }
-          JAVA
-          java /tmp/DmbMavenProbe.java https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2
-      - name: Resolve Java dependencies with bounded retries
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            echo "Ivy dependency resolution attempt $attempt of 3"
-            if ant -verbose -Dtarget.arch=${{ matrix.arch }} ivy-deps; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              sleep "$((attempt * 30))"
-            fi
-          done
-          echo "::error::Java dependency resolution failed after three attempts. See Maven probes and verbose Ivy logs."
-          exit 1
-      - name: Save resolved Ivy dependency cache
-        if: steps.ivy-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.ivy2/cache
-          key: ${{ steps.ivy-cache.outputs.cache-primary-key }}
-      - run: ant -Dtarget.arch=${{ matrix.arch }} makeself
-      - name: Verify native access configuration
+      - name: Verify successful master build and all seven artifacts
         shell: bash
         run: |
           set -euo pipefail
-          unzip -p out/dist/qz-tray.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx 'Enable-Native-Access: ALL-UNNAMED'
-          grep -F -- '--enable-native-access=ALL-UNNAMED' out/dist/qz-tray
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qz-tray-linux-${{ matrix.arch }}
-          path: out/qz-tray-*.run
-          if-no-files-found: error
-      - if: ${{ matrix.arch == 'x86_64' }}
+          gh run view "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha,headBranch,event \
+            | jq -e --arg sha "$SOURCE_SHA" '.status == "completed" and .conclusion == "success" and .headSha == $sha and .headBranch == "master" and .event == "push"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" > artifacts.json
+          for platform in linux-x86_64 linux-aarch64 linux-riscv64 macos-x86_64 macos-aarch64 windows-x86_64 windows-aarch64; do
+            jq -e --arg name "qz-tray-$platform" '[.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes > 0)] | length == 1' artifacts.json
+          done
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::The release tag already has a release. Refusing to overwrite."
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "::error::Tag already exists. Refusing to overwrite."
+            exit 1
+          fi
+
+      - name: Download the original Build 44 artifacts
+        shell: bash
         run: |
-          # Only run tests on same arch
-          ant testng
-          # Run policy tests again, but as root
-          sudo JAVA_HOME="$JAVA_HOME" JAVACMD="$JAVA_HOME/bin/java" ant -Dtestng.pattern="**/policy/**" testng
-          # Fail if a native library attempts restricted access without permission.
-          sudo DEBUG=true QZ_OPTS=--illegal-native-access=deny out/qz-tray-*.run
-          QZ_OPTS=--illegal-native-access=deny /opt/qz-tray/qz-tray --version
-          sudo apt-get install nsis
-          ant nsis
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --dir artifacts
 
-  macos:
-    runs-on: [macos-latest]
-    strategy:
-      fail-fast: false
-      matrix:
-        java: [25]
-        arch: [x86_64, aarch64]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: 'liberica'
-      - run: ant -Dtarget.arch=${{ matrix.arch }} pkgbuild
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qz-tray-macos-${{ matrix.arch }}
-          path: out/qz-tray-*.pkg
-          if-no-files-found: error
-      - if: ${{ matrix.arch == 'aarch64' }}
-        run: |
-          # Only run tests on same arch
-          brew install --cask rwts-pdfwriter
-          ant testng
-          # Run policy tests again, but as root
-          sudo ant -Dtestng.pattern="**/policy/**" testng
-          sudo installer -pkg out/qz-tray-*.pkg -target / || (cat /tmp/qz-install.log && false)
-          "/Applications/QZ Tray.app/Contents/MacOS/QZ Tray" --version
-          brew install nsis makeself
-          ant makeself
-          ant nsis
-
-  windows:
-    runs-on: [windows-latest]
-    strategy:
-      fail-fast: false
-      matrix:
-        java: [25]
-        arch: [x86_64, aarch64]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: 'liberica'
-      - run: choco install nsis
-      - run: ant "-Dtarget.arch=${{ matrix.arch }}" nsis
-      - uses: actions/upload-artifact@v7
-        with:
-          name: qz-tray-windows-${{ matrix.arch }}
-          path: out/qz-tray-*.exe
-          if-no-files-found: error
-      - if: ${{ matrix.arch == 'x86_64' }}
-        run: |
-          # Only run tests on same arch
-          ant testng
-          Start-Process -Wait ./out/qz-tray-*.exe -ArgumentList "/S"
-          & 'C:/Program Files/QZ Tray/qz-tray.exe' --wait --version | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-
-
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dmb-') && github.repository == 'distmineiradebaterias/tray'
-    needs: [ubuntu, macos, windows]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-      - name: Collect installers and checksums
+      - name: Collect exact installers and calculate checksums
         shell: bash
         run: |
           set -euo pipefail
@@ -202,11 +61,56 @@ jobs:
             esac
             mapfile -t files < <(find "artifacts/qz-tray-$platform" -type f -name "*.$ext")
             test "${#files[@]}" -eq 1
-            cp "${files[0]}" "release/qz-tray-$GITHUB_REF_NAME-$platform.$ext"
+            test -s "${files[0]}"
+            cp "${files[0]}" "release/qz-tray-$RELEASE_TAG-$platform.$ext"
           done
           cd release
           sha256sum qz-tray-* > SHA256SUMS.txt
-      - name: Create draft prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "QZ Tray $GITHUB_REF_NAME" --notes "DMB custom build. Unsigned installers; validate on physical printers before publication."
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Create a draft release, verify assets, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## QZ Tray Plus 2.3.1 — DMB Custom, Revision 2
+          
+          Independent custom distribution of QZ Tray, based on the upstream 2.3.1-SNAPSHOT development version. Built for Distribuidora Mineira de Baterias LTDA by EduhCommerce.
+          
+          ### What's new
+          
+          - Redesigned Print Compatibility settings with categorized tabs, grouped overrides and per-printer profiles.
+          - Smart Scaling for PDF labels: preserve matching media dimensions, control enlargement, tolerance, safety margins, alignment and offsets.
+          - Local paper size, margins, orientation, print density and rendering overrides. Website settings are respected unless a corresponding override is enabled.
+          - PDF print preview with compact page navigation, fit/zoom, monitor-aware sizing and bounded in-memory caching of recently viewed pages. Print confirmation remains available during preview rendering.
+          - Optional desktop print activity panel and improved About screen.
+          - New native/common print dialog support and local per-printer override (including Disabled). The operator can adjust accepted settings after local normalization; the PDF preview follows the accepted settings and selected page range.
+          - Native-access configuration for current Java runtimes, plus upstream synchronization and JSign 7.7.
+          
+          ### Build validation
+          
+          All seven platform jobs passed in [Build #44](https://github.com/distmineiradebaterias/tray/actions/runs/49954759723). The installers below are the original successful build artifacts, not rebuilt binaries.
+          
+          Source commit: `f1d63c95bff19f4aa69f82c7211057364315f232`.
+          
+          ### Downloads and important notes
+          
+          - Windows: x86_64 and ARM64 (`.exe`).
+          - Linux: x86_64, ARM64 and RISC-V 64 (`.run`).
+          - macOS: Intel and Apple Silicon (`.pkg`).
+          - SHA-256 checksums are included in `SHA256SUMS.txt`.
+          - Installers are unsigned. The internal application version remains 2.3.1-SNAPSHOT. Physical output may vary by printer/driver; test new settings before production use. macOS uses the Common print dialog where required by the upstream workaround.
+          
+          [Distribuidora Mineira de Baterias](http://distmineiradebaterias.com.br/) · [EduhCommerce](https://eduhcommerce.com.br/) · [Instagram](https://www.instagram.com/eduhcommerce) · [Facebook](https://www.facebook.com/eduhcommerce)
+          EOF
+          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --draft --title "QZ Tray Plus 2.3.1 — DMB Custom (Revision 2)" --notes-file notes.md
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,tagName,targetCommitish > release.json
+          jq -e --arg tag "$RELEASE_TAG" '.isDraft and .tagName == $tag and (.assets | length == 8)' release.json
+          for file in release/*; do
+            filename="$(basename "$file")"
+            bytes="$(stat -c%s "$file")"
+            jq -e --arg name "$filename" --argjson size "$bytes" 'any(.assets[]; .name == $name and .size == $size)' release.json
+          done
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isDraft,isPrerelease,assets
